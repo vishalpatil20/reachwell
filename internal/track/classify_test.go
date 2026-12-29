@@ -103,7 +103,15 @@ func TestClassifyFixturesAndSequenceStop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := s.CreateDraft(up.ProspectID, cid, "Fake Subject", "Fake Body")
+			d, err := s.SaveNewDraft(store.Draft{
+				ProspectID: up.ProspectID,
+				ContactID:  cid,
+				Mode:       "template",
+				Grounding:  "pass",
+				Words:      10,
+				Subject:    "Fake Subject",
+				Body:       "Fake Body",
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

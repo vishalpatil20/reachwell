@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	version   = "0.1.0"
+	version   = "0.2.0"
 	commit    = "dev"
 	buildDate = "unknown"
 )
@@ -50,7 +50,7 @@ func Execute() {
 		}
 		var rerr *config.RefusedError
 		if errors.As(err, &rerr) {
-			fmt.Fprintln(os.Stderr, rerr.Error())
+			fmt.Fprintln(os.Stdout, rerr.Error())
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, err.Error())
@@ -64,7 +64,7 @@ func NewRootCmd() *cobra.Command {
 
 	root := &cobra.Command{
 		Use:           config.AppName(),
-		Short:         "One-person cold email pipeline with mandatory human review",
+		Short:         "One-person cold outreach pipeline with grounded writing, clips, and mandatory human review",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       fmt.Sprintf("%s %s %s %s", config.AppName(), version, commit, buildDate),
@@ -85,13 +85,14 @@ func NewRootCmd() *cobra.Command {
 		newFindCmd(flags),
 		newEnrichCmd(flags),
 		newVerifyCmd(flags),
-		newContactsCmd(flags),
 		newEvidenceCmd(flags),
-		newDraftCmd(flags),
+		newWriteCmd(flags),
+		newClipCmd(flags),
 		newReviewCmd(flags),
 		newSendCmd(flags),
-		newSuppressCmd(flags),
 		newTrackCmd(flags),
+		newContactsCmd(flags),
+		newSuppressCmd(flags),
 	)
 
 	return root

@@ -1,5 +1,7 @@
-reachwell.exe
+/reachwell
 *.db
 *.db-wal
 *.db-shm
 runs/
+clips/
+*.mp4

@@ -10,14 +10,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/vishalpatil20/reachwell/internal/config"
-	"github.com/vishalpatil20/reachwell/internal/draft"
 	"github.com/vishalpatil20/reachwell/internal/store"
+	"github.com/vishalpatil20/reachwell/internal/write"
 )
 
 func newInitCmd(flags *rootFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",
-		Short: "Create config and database, interactive, run once",
+		Short: "Create config with three profiles and database, interactive, run once",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgPath := flags.configPath
@@ -28,6 +28,8 @@ func newInitCmd(flags *rootFlags) *cobra.Command {
 			cfg := config.Defaults()
 			cfg.DataDir = filepath.Dir(cfgPath)
 			cfg.DBPath = filepath.Join(cfg.DataDir, config.AppName()+".db")
+			cfg.ScreenshotDir = filepath.Join(cfg.DataDir, "screenshots")
+			cfg.ClipOutDir = filepath.Join(cfg.DataDir, "clips")
 
 			reader := bufio.NewReader(os.Stdin)
 			prompt := func(label, def string) string {
@@ -44,21 +46,77 @@ func newInitCmd(flags *rootFlags) *cobra.Command {
 				return line
 			}
 
-			cfg.FromName = prompt("From name", cfg.FromName)
-			cfg.FromAddress = prompt("From address", cfg.FromAddress)
-			cfg.ProbeFrom = cfg.FromAddress
-			cfg.UnsubscribeAddress = prompt("Unsubscribe address", cfg.FromAddress)
-			prot := prompt("Protected domains (comma separated)", domainOf(cfg.FromAddress))
-			cfg.ProtectedDomains = splitCSV(prot)
-			cfg.SMTPHost = prompt("SMTP host", cfg.SMTPHost)
-			cfg.SMTPUsername = prompt("SMTP username", cfg.FromAddress)
-			cfg.IMAPHost = prompt("IMAP host", cfg.IMAPHost)
-			cfg.ScraperPath = prompt("Scraper binary path", cfg.ScraperPath)
-			cfg.Timezone = prompt("Timezone", cfg.Timezone)
+			fromName := prompt("Your display name", "Vishal Patil")
+			dedicatedFrom := prompt("Dedicated profile from_address", "vishal@mail.openreach.agency")
+			agencyFrom := prompt("Agency profile from_address (and Reply-To)", "vishal@openreach.agency")
+			personalFrom := prompt("Personal profile from_address", "vishal@example.com")
+			unsub := prompt("Unsubscribe address", "unsubscribe@"+firstNonEmpty(config.EmailDomain(dedicatedFrom), "example.com"))
+			smtpHost := prompt("SMTP host", "smtp.example.com")
+			imapHost := prompt("IMAP host", "imap.example.com")
+			scraperPath := prompt("Scraper binary path", cfg.ScraperPath)
+			clipBaseURL := prompt("Clip public base URL (optional)", "")
+			tz := prompt("Timezone", cfg.Timezone)
+
+			cfg.UnsubscribeAddress = unsub
+			cfg.ScraperPath = scraperPath
+			cfg.ClipPublicBaseURL = clipBaseURL
+			cfg.Timezone = tz
+			cfg.ActiveProfile = "dedicated"
+
+			cfg.Profiles = []config.Profile{
+				{
+					Name:         "dedicated",
+					FromAddress:  dedicatedFrom,
+					FromName:     fromName,
+					ReplyTo:      agencyFrom,
+					SMTPHost:     smtpHost,
+					SMTPPort:     587,
+					SMTPSecurity: "starttls",
+					SMTPUsername: dedicatedFrom,
+					IMAPHost:     imapHost,
+					IMAPPort:     993,
+					IMAPMailbox:  "INBOX",
+					DailyCap:     20,
+					PerDomainCap: 1,
+				},
+				{
+					Name:         "agency",
+					FromAddress:  agencyFrom,
+					FromName:     fromName,
+					ReplyTo:      agencyFrom,
+					SMTPHost:     smtpHost,
+					SMTPPort:     587,
+					SMTPSecurity: "starttls",
+					SMTPUsername: agencyFrom,
+					IMAPHost:     imapHost,
+					IMAPPort:     993,
+					IMAPMailbox:  "INBOX",
+					DailyCap:     5,
+					PerDomainCap: 1,
+				},
+				{
+					Name:         "personal",
+					FromAddress:  personalFrom,
+					FromName:     fromName,
+					ReplyTo:      personalFrom,
+					SMTPHost:     smtpHost,
+					SMTPPort:     587,
+					SMTPSecurity: "starttls",
+					SMTPUsername: personalFrom,
+					IMAPHost:     imapHost,
+					IMAPPort:     993,
+					IMAPMailbox:  "INBOX",
+					DailyCap:     5,
+					PerDomainCap: 1,
+				},
+			}
 
 			if err := config.WriteTOML(cfgPath, cfg); err != nil {
 				return err
 			}
+
+			_ = os.MkdirAll(cfg.ScreenshotDir, 0o755)
+			_ = os.MkdirAll(cfg.ClipOutDir, 0o755)
 
 			st, err := store.Open(cfg.DBPath, cfg.Location())
 			if err != nil {
@@ -67,57 +125,43 @@ func newInitCmd(flags *rootFlags) *cobra.Command {
 			_ = st.Close()
 
 			tmplPath := cfg.TemplatePath()
-			if err := draft.WriteDefaultTemplate(tmplPath); err != nil {
+			if err := write.WriteDefaultTemplate(tmplPath); err != nil {
 				return err
 			}
 
-			printMissingEnvCommands()
+			printMissingEnvHints(&cfg)
 
 			if flags.jsonOutput {
 				return printJSON(map[string]any{
 					"config":   cfgPath,
 					"db":       cfg.DBPath,
 					"template": tmplPath,
+					"profiles": len(cfg.Profiles),
 				})
 			}
-			fmt.Printf("init: config %s, db %s, template %s\n", cfgPath, cfg.DBPath, tmplPath)
+			fmt.Printf("init: config %s, db %s, profiles %d\n", cfgPath, cfg.DBPath, len(cfg.Profiles))
 			return nil
 		},
 	}
 }
 
-func printMissingEnvCommands() {
-	if os.Getenv(config.EnvSMTPPassword()) == "" {
-		fmt.Fprintf(os.Stderr, "\nSet %s in PowerShell:\n", config.EnvSMTPPassword())
-		fmt.Fprintln(os.Stderr, `$secure = Read-Host -AsSecureString "SMTP password"`)
-		fmt.Fprintln(os.Stderr, `$plain  = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))`)
-		fmt.Fprintf(os.Stderr, "[Environment]::SetEnvironmentVariable('%s', $plain, 'User')\n", config.EnvSMTPPassword())
-		fmt.Fprintln(os.Stderr, `$plain = $null`)
-	}
-	if os.Getenv(config.EnvIMAPPassword()) == "" {
-		fmt.Fprintf(os.Stderr, "\nSet %s in PowerShell:\n", config.EnvIMAPPassword())
-		fmt.Fprintln(os.Stderr, `$secure = Read-Host -AsSecureString "IMAP password"`)
-		fmt.Fprintln(os.Stderr, `$plain  = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))`)
-		fmt.Fprintf(os.Stderr, "[Environment]::SetEnvironmentVariable('%s', $plain, 'User')\n", config.EnvIMAPPassword())
-		fmt.Fprintln(os.Stderr, `$plain = $null`)
-	}
-}
-
-func domainOf(email string) string {
-	email = strings.TrimSpace(email)
-	if at := strings.LastIndex(email, "@"); at >= 0 && at+1 < len(email) {
-		return strings.ToLower(email[at+1:])
-	}
-	return ""
-}
-
-func splitCSV(s string) []string {
-	var out []string
-	for _, part := range strings.Split(s, ",") {
-		p := strings.TrimSpace(part)
-		if p != "" {
-			out = append(out, p)
+func printMissingEnvHints(cfg *config.Config) {
+	var missing []string
+	for _, p := range cfg.Profiles {
+		if p.SMTPPassword() == "" {
+			missing = append(missing, config.EnvSMTPPassword(p.Name)+"=")
+		}
+		if p.IMAPPassword() == "" {
+			missing = append(missing, config.EnvIMAPPassword(p.Name)+"=")
 		}
 	}
-	return out
+	if len(missing) == 0 {
+		return
+	}
+	envPath := filepath.Join(cfg.DataDir, "env")
+	fmt.Fprintf(os.Stderr, "\nMissing password environment variables. Add them to %s (chmod 600):\n", envPath)
+	for _, m := range missing {
+		fmt.Fprintln(os.Stderr, "  "+m)
+	}
+	fmt.Fprintf(os.Stderr, "Then source in ~/.bashrc or ~/.zshrc:\n  set -a; . %s; set +a\n", envPath)
 }

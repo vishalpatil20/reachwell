@@ -37,10 +37,9 @@ func newVerifyCmd(flags *rootFlags) *cobra.Command {
 			defer st.Close()
 
 			if strings.TrimSpace(probeFrom) == "" {
-				probeFrom = cfg.ProbeFrom
-			}
-			if strings.TrimSpace(probeFrom) == "" {
-				probeFrom = cfg.FromAddress
+				if p := cfg.Active(); p != nil {
+					probeFrom = p.FromAddress
+				}
 			}
 
 			runID, err := st.StartRun("verify", fmt.Sprintf("--limit %d", limit))

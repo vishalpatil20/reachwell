@@ -6,6 +6,6 @@ I asked {{.Assistants}} for the best {{.Category}} in {{.Area}} this week. {{.Ri
 
 The reason is on your site: {{.PageURL}}. {{.Why}}
 
-That is fixable, and it is the whole job I do. I help local businesses show up when someone asks an assistant instead of scrolling a map. If it is useful I will send you the two screenshots and the two things I would change. No charge and no call.
+That is fixable, and it is the whole job I do. I help local businesses show up when someone asks an assistant instead of scrolling a map. If it is useful I will send you the screenshots and the two things I would change. No charge and no call.
 
 {{.FromName}}

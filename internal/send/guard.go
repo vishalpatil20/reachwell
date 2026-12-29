@@ -15,8 +15,8 @@ import (
 // GuardStore is the minimal store interface required by the send guards.
 type GuardStore interface {
 	IsSuppressed(email string) (bool, error)
-	CountSendsOnDate(sentOn string) (int, error)
-	CountSendsToDomainOnDate(domain, sentOn string) (int, error)
+	CountSendsOnDateForProfile(profile, sentOn string) (int, error)
+	CountSendsToSiteHostOnDateForProfile(profile, siteHost, sentOn string) (int, error)
 	LastSendTime() (time.Time, error)
 	InsertSendAttempt(a store.SendAttempt) error
 }
@@ -24,6 +24,7 @@ type GuardStore interface {
 // GuardInput carries all data needed to evaluate the 10 send guards in order.
 type GuardInput struct {
 	Config             *config.Config
+	Profile            config.Profile
 	Store              GuardStore
 	Now                time.Time
 	Prospect           store.Prospect
@@ -38,30 +39,16 @@ type GuardInput struct {
 
 // GuardOutcome describes the result of running the 10 guards.
 type GuardOutcome struct {
-	Proceed bool
-	DryRun  bool
-	Outcome string
-	Err     error
+	Proceed    bool
+	DryRun     bool
+	CapCounted bool
+	Outcome    string
+	Err        error
 }
 
-// CapDomain returns the domain key used for per-domain daily caps and sends.recipient_domain.
-// When the recipient address is on a free-mail provider (e.g. gmail.com), it counts against
-// the business's own website_host instead so unrelated local businesses sharing gmail.com
-// do not block each other. Returns "" if the recipient is free-mail and websiteHost is empty.
-func CapDomain(recipientEmail, websiteHost string) string {
-	rcptDomain := emailDomain(recipientEmail)
-	if rcptDomain == "" {
-		return ""
-	}
-	if enrich.IsFreeMail(rcptDomain) {
-		host := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(websiteHost), "www."))
-		return host
-	}
-	return rcptDomain
-}
-
-// CheckGuards evaluates every guard in order (cheap checks before typed confirmation)
-// and records a send_attempts row for every refusal or dry run.
+// CheckGuards evaluates every guard in section 16 in exact order (cheap checks
+// first, typed confirmation last) and records a send_attempts row for every
+// refusal or dry run.
 func CheckGuards(in GuardInput) GuardOutcome {
 	loc := in.Config.Location()
 	now := in.Now.In(loc)
@@ -137,7 +124,21 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 5. send window
+	// 5. protected domain (across every profile)
+	fromDomain := config.EmailDomain(in.Profile.FromAddress)
+	if !in.AllowPrimaryDomain && fromDomain != "" {
+		for _, pd := range in.Config.ProtectedDomains {
+			if strings.EqualFold(strings.TrimSpace(pd), fromDomain) {
+				reason := fmt.Sprintf(
+					"profile %s sends from %s, which is a protected domain.\nA cold email complaint lands on the domain that carries your work mail.\nSend from the dedicated profile, or pass --allow-primary-domain if you accept the risk.",
+					in.Profile.Name, fromDomain,
+				)
+				return refuse("blocked_primary_domain", reason)
+			}
+		}
+	}
+
+	// 6. send window
 	if in.Config.WeekdaysOnly {
 		wd := now.Weekday()
 		if wd == time.Saturday || wd == time.Sunday {
@@ -156,49 +157,40 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 6. protected domain
-	fromDomain := emailDomain(in.Config.FromAddress)
-	if !in.AllowPrimaryDomain && fromDomain != "" {
-		for _, pd := range in.Config.ProtectedDomains {
-			if strings.EqualFold(strings.TrimSpace(pd), fromDomain) {
-				reason := fmt.Sprintf(
-					"from_address is on the protected domain %s.\nA cold email complaint lands on the domain that carries your work mail.\nSend from a separate domain or subdomain, or pass --allow-primary-domain if you accept the risk.",
-					fromDomain,
-				)
-				return refuse("blocked_primary_domain", reason)
-			}
-		}
-	}
-
-	// 7. daily cap (clamped to 50)
+	// 7. daily cap (per profile, clamped to 50)
 	today := now.Format("2006-01-02")
-	capLimit := in.Config.DailyCap
+	capLimit := in.Profile.DailyCap
 	if capLimit > 50 {
 		capLimit = 50
 	}
 	if in.Store != nil {
-		sentToday, err := in.Store.CountSendsOnDate(today)
+		sentToday, err := in.Store.CountSendsOnDateForProfile(in.Profile.Name, today)
 		if err != nil {
 			return GuardOutcome{Outcome: "error", Err: err}
 		}
 		if sentToday >= capLimit {
-			return refuse("blocked_cap", fmt.Sprintf("daily cap reached (%d of %d)", sentToday, capLimit))
+			return refuse("blocked_cap", fmt.Sprintf("daily cap reached for profile %s (%d of %d)", in.Profile.Name, sentToday, capLimit))
 		}
 	}
 
-	// 8. per domain cap (max 2), keyed by business website_host for free-mail recipients
-	capDom := CapDomain(in.Contact.Email, in.Business.WebsiteHost)
-	domCap := in.Config.PerDomainCap
-	if domCap > 2 {
-		domCap = 2
-	}
-	if in.Store != nil && capDom != "" {
-		domSent, err := in.Store.CountSendsToDomainOnDate(capDom, today)
-		if err != nil {
-			return GuardOutcome{Outcome: "error", Err: err}
+	// 8. per business domain cap (per profile, counts site_host, skipped for freemail)
+	rcptDomain := config.EmailDomain(in.Contact.Email)
+	siteHost := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Business.WebsiteHost), "www."))
+	capCounted := false
+	if !enrich.IsFreeMail(rcptDomain) && siteHost != "" {
+		capCounted = true
+		domCap := in.Profile.PerDomainCap
+		if domCap > 2 {
+			domCap = 2
 		}
-		if domSent >= domCap {
-			return refuse("blocked_domain_cap", fmt.Sprintf("per-domain cap reached for %s (%d of %d)", capDom, domSent, domCap))
+		if in.Store != nil {
+			domSent, err := in.Store.CountSendsToSiteHostOnDateForProfile(in.Profile.Name, siteHost, today)
+			if err != nil {
+				return GuardOutcome{Outcome: "error", Err: err}
+			}
+			if domSent >= domCap {
+				return refuse("blocked_domain_cap", fmt.Sprintf("per-domain cap reached for %s on profile %s (%d of %d)", siteHost, in.Profile.Name, domSent, domCap))
+			}
 		}
 	}
 
@@ -217,7 +209,7 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 10. typed confirmation (last, only after all cheap checks pass)
+	// 10. typed confirmation (last, right before SMTP)
 	if in.ConfirmPrompt != nil {
 		in.ConfirmPrompt()
 	}
@@ -232,13 +224,5 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		return refuse("refused_confirmation", "confirmation not given, nothing sent")
 	}
 
-	return GuardOutcome{Proceed: true}
-}
-
-func emailDomain(addr string) string {
-	addr = strings.TrimSpace(addr)
-	if at := strings.LastIndexByte(addr, '@'); at >= 0 && at+1 < len(addr) {
-		return strings.ToLower(addr[at+1:])
-	}
-	return ""
+	return GuardOutcome{Proceed: true, CapCounted: capCounted}
 }

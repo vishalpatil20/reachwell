@@ -6,7 +6,7 @@ COPY . .
 ENV CGO_ENABLED=0
 RUN go build -trimpath -ldflags="-s -w" -o /out/reachwell ./cmd/reachwell
 
-FROM scratch
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/reachwell /reachwell
-ENTRYPOINT ["/reachwell"]
+FROM alpine:3.20
+RUN apk add --no-cache ffmpeg fontconfig ttf-dejavu
+COPY --from=build /out/reachwell /usr/local/bin/reachwell
+ENTRYPOINT ["reachwell"]

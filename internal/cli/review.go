@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
 	"github.com/vishalpatil20/reachwell/internal/review"
+	"github.com/vishalpatil20/reachwell/internal/store"
 )
 
 func newReviewCmd(flags *rootFlags) *cobra.Command {
@@ -15,7 +18,7 @@ func newReviewCmd(flags *rootFlags) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "review",
-		Short: "Review drafted emails one by one and approve, edit, or skip",
+		Short: "Review drafted emails one by one and approve, edit, regenerate, or skip",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, st, err := loadConfigAndStore(flags)
@@ -32,11 +35,14 @@ func newReviewCmd(flags *rootFlags) *cobra.Command {
 				if flags.jsonOutput {
 					var out []map[string]any
 					for _, it := range items {
+						hasClip := it.Clip != nil && it.Clip.State == "rendered"
 						out = append(out, map[string]any{
 							"prospect_id": it.Prospect.ID,
 							"business":    it.Business.Name,
 							"draft_state": it.Draft.State,
 							"revision":    it.Draft.Revision,
+							"words":       it.Draft.Words,
+							"clip":        hasClip,
 							"email":       it.Contact.Email,
 						})
 					}
@@ -50,14 +56,17 @@ func newReviewCmd(flags *rootFlags) *cobra.Command {
 					return nil
 				}
 				for _, it := range items {
-					fmt.Printf("%-4d %-28s %-10s %s\n",
-						it.Prospect.ID, it.Business.Name, it.Draft.State, it.Contact.Email)
+					clipStr := "no"
+					if it.Clip != nil && it.Clip.State == "rendered" {
+						clipStr = "yes"
+					}
+					fmt.Printf("%-4d %-26s %-10s %-30s %dw  clip %s\n",
+						it.Prospect.ID, it.Business.Name, it.Draft.State, it.Contact.Email, it.Draft.Words, clipStr)
 				}
 				fmt.Printf("review: queued %d\n", len(items))
 				return nil
 			}
 
-			// Interactive review requires a terminal (character device).
 			fi, err := os.Stdout.Stat()
 			if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
 				return newRefusedError("review needs an interactive terminal, use review --list")
@@ -72,14 +81,20 @@ func newReviewCmd(flags *rootFlags) *cobra.Command {
 				return nil
 			}
 
-			model := review.NewModel(st, cfg.DataDir, cfg.UnsubscribeAddress, items)
+			regen := func(it store.ReviewItem) (*store.Draft, error) {
+				d, _, err := writeOne(context.Background(), cfg, st, strings.ToLower(cfg.WriterMode), nil, nil, it.Prospect.ID)
+				return d, err
+			}
+
+			model := review.NewModel(st, cfg, items, regen)
 			prog := tea.NewProgram(model)
 			finalModel, err := prog.Run()
 			if err != nil {
 				return err
 			}
 			res := finalModel.(review.Model).Result()
-			fmt.Printf("review: approved %d, skipped %d, edited %d\n", res.Approved, res.Skipped, res.Edited)
+			fmt.Printf("review: approved %d, skipped %d, edited %d, regenerated %d\n",
+				res.Approved, res.Skipped, res.Edited, res.Regenerated)
 			return nil
 		},
 	}

@@ -14,9 +14,13 @@ type Send struct {
 	ContactID       int64
 	DraftID         int64
 	MessageID       string
+	Profile         string
 	FromAddress     string
+	ReplyTo         string
 	ToAddress       string
 	RecipientDomain string
+	SiteHost        string
+	CapCounted      bool
 	SentOn          string
 	SentAt          string
 	SMTPResponse    string
@@ -51,14 +55,20 @@ func (s *Store) InsertSendAttempt(a SendAttempt) error {
 // and records the 'sent' send_attempts row atomically.
 func (s *Store) RecordLiveSend(snd Send) (int64, error) {
 	var id int64
+	capCounted := 0
+	if snd.CapCounted {
+		capCounted = 1
+	}
 	err := s.Tx(context.Background(), func(tx *sql.Tx) error {
 		res, err := tx.Exec(`
 			INSERT INTO sends (
-				prospect_id, contact_id, draft_id, message_id, from_address,
-				to_address, recipient_domain, sent_on, sent_at, smtp_response
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			snd.ProspectID, snd.ContactID, snd.DraftID, snd.MessageID, snd.FromAddress,
-			snd.ToAddress, strings.ToLower(snd.RecipientDomain), snd.SentOn, snd.SentAt, snd.SMTPResponse,
+				prospect_id, contact_id, draft_id, message_id, profile,
+				from_address, reply_to, to_address, recipient_domain,
+				site_host, cap_counted, sent_on, sent_at, smtp_response
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			snd.ProspectID, snd.ContactID, snd.DraftID, snd.MessageID, snd.Profile,
+			snd.FromAddress, snd.ReplyTo, snd.ToAddress, strings.ToLower(snd.RecipientDomain),
+			strings.ToLower(snd.SiteHost), capCounted, snd.SentOn, snd.SentAt, snd.SMTPResponse,
 		)
 		if err != nil {
 			return err
@@ -89,19 +99,23 @@ func (s *Store) RecordLiveSend(snd Send) (int64, error) {
 	return id, err
 }
 
-// CountSendsOnDate returns the number of live sends on sentOn (YYYY-MM-DD).
-func (s *Store) CountSendsOnDate(sentOn string) (int, error) {
+// CountSendsOnDateForProfile returns the number of live sends for profile on sentOn (YYYY-MM-DD).
+func (s *Store) CountSendsOnDateForProfile(profile, sentOn string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM sends WHERE sent_on = ?`, sentOn).Scan(&n)
+	err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM sends WHERE profile = ? AND sent_on = ?`,
+		profile, sentOn,
+	).Scan(&n)
 	return n, err
 }
 
-// CountSendsToDomainOnDate returns the number of live sends to domain on sentOn.
-func (s *Store) CountSendsToDomainOnDate(domain, sentOn string) (int, error) {
+// CountSendsToSiteHostOnDateForProfile returns the number of cap-counted live sends
+// from profile to siteHost on sentOn.
+func (s *Store) CountSendsToSiteHostOnDateForProfile(profile, siteHost, sentOn string) (int, error) {
 	var n int
 	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM sends WHERE recipient_domain = ? AND sent_on = ?`,
-		strings.ToLower(domain), sentOn,
+		`SELECT COUNT(*) FROM sends WHERE profile = ? AND site_host = ? AND sent_on = ? AND cap_counted = 1`,
+		profile, strings.ToLower(siteHost), sentOn,
 	).Scan(&n)
 	return n, err
 }
@@ -119,22 +133,34 @@ func (s *Store) LastSendTime() (time.Time, error) {
 	return time.Parse(time.RFC3339, sentAt.String)
 }
 
-// FindSendByMessageID looks up a send by its Message-ID header value.
-func (s *Store) FindSendByMessageID(msgID string) (*Send, error) {
+// FindSendByMessageID looks up a send by its Message-ID header value (optionally scoped to profile).
+func (s *Store) FindSendByMessageID(msgID, profile string) (*Send, error) {
 	msgID = strings.TrimSpace(msgID)
 	if msgID == "" {
 		return nil, nil
 	}
+	var row *sql.Row
+	if profile != "" {
+		row = s.db.QueryRow(`
+			SELECT id, prospect_id, contact_id, draft_id, message_id, profile,
+			       from_address, reply_to, to_address, recipient_domain,
+			       site_host, cap_counted, sent_on, sent_at, smtp_response
+			FROM sends
+			WHERE message_id = ? AND profile = ?`, msgID, profile)
+	} else {
+		row = s.db.QueryRow(`
+			SELECT id, prospect_id, contact_id, draft_id, message_id, profile,
+			       from_address, reply_to, to_address, recipient_domain,
+			       site_host, cap_counted, sent_on, sent_at, smtp_response
+			FROM sends
+			WHERE message_id = ?`, msgID)
+	}
 	var snd Send
-	err := s.db.QueryRow(`
-		SELECT id, prospect_id, contact_id, draft_id, message_id, from_address,
-		       to_address, recipient_domain, sent_on, sent_at, smtp_response
-		FROM sends
-		WHERE message_id = ?`, msgID,
-	).Scan(
-		&snd.ID, &snd.ProspectID, &snd.ContactID, &snd.DraftID, &snd.MessageID,
-		&snd.FromAddress, &snd.ToAddress, &snd.RecipientDomain, &snd.SentOn,
-		&snd.SentAt, &snd.SMTPResponse,
+	var capCounted int
+	err := row.Scan(
+		&snd.ID, &snd.ProspectID, &snd.ContactID, &snd.DraftID, &snd.MessageID, &snd.Profile,
+		&snd.FromAddress, &snd.ReplyTo, &snd.ToAddress, &snd.RecipientDomain,
+		&snd.SiteHost, &capCounted, &snd.SentOn, &snd.SentAt, &snd.SMTPResponse,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -142,6 +168,7 @@ func (s *Store) FindSendByMessageID(msgID string) (*Send, error) {
 	if err != nil {
 		return nil, err
 	}
+	snd.CapCounted = capCounted == 1
 	return &snd, nil
 }
 

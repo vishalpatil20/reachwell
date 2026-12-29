@@ -1,6 +1,7 @@
 package send
 
 import (
+	"bytes"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -14,8 +15,8 @@ import (
 
 type fakeGuardStore struct {
 	suppressed map[string]bool
-	sentToday  int
-	domainSent map[string]int
+	sentToday  map[string]int
+	hostSent   map[string]int // key: profile + "|" + siteHost
 	lastSend   time.Time
 	attempts   []store.SendAttempt
 }
@@ -24,12 +25,12 @@ func (f *fakeGuardStore) IsSuppressed(email string) (bool, error) {
 	return f.suppressed[strings.ToLower(email)], nil
 }
 
-func (f *fakeGuardStore) CountSendsOnDate(_ string) (int, error) {
-	return f.sentToday, nil
+func (f *fakeGuardStore) CountSendsOnDateForProfile(profile, _ string) (int, error) {
+	return f.sentToday[profile], nil
 }
 
-func (f *fakeGuardStore) CountSendsToDomainOnDate(domain, _ string) (int, error) {
-	return f.domainSent[strings.ToLower(domain)], nil
+func (f *fakeGuardStore) CountSendsToSiteHostOnDateForProfile(profile, siteHost, _ string) (int, error) {
+	return f.hostSent[profile+"|"+strings.ToLower(siteHost)], nil
 }
 
 func (f *fakeGuardStore) LastSendTime() (time.Time, error) {
@@ -47,25 +48,33 @@ func baseGuardInput(t *testing.T) (GuardInput, *fakeGuardStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Tuesday 2026-12-29 11:00 IST (inside 09:30-18:30 weekday window)
-	now := time.Date(2026, 12, 29, 11, 0, 0, 0, loc)
+	now := time.Date(2026, 12, 29, 11, 0, 0, 0, loc) // Tuesday 11:00 IST
 	fs := &fakeGuardStore{
 		suppressed: map[string]bool{},
-		domainSent: map[string]int{},
+		sentToday:  map[string]int{},
+		hostSent:   map[string]int{},
 		lastSend:   now.Add(-5 * time.Minute),
 	}
 	cfg := config.Defaults()
-	cfg.FromAddress = "outreach@outreach.example.com"
-	cfg.FromName = "Vishal Patil"
 	cfg.UnsubscribeAddress = "unsubscribe@outreach.example.com"
-	cfg.ProtectedDomains = []string{"example.com"}
+	cfg.ProtectedDomains = []string{"agency.example.com"}
+
+	prof := config.Profile{
+		Name:         "dedicated",
+		FromAddress:  "vishal@outreach.example.com",
+		FromName:     "Vishal Patil",
+		ReplyTo:      "vishal@agency.example.com",
+		DailyCap:     20,
+		PerDomainCap: 1,
+	}
 
 	in := GuardInput{
 		Config:    &cfg,
+		Profile:   prof,
 		Store:     fs,
 		Now:       now,
 		Prospect:  store.Prospect{ID: 1, State: "approved"},
-		Business:  store.Business{Name: "Fake Dental"},
+		Business:  store.Business{Name: "Fake Dental", WebsiteHost: "fake-dental.example.com"},
 		Contact:   &store.Contact{ID: 10, ProspectID: 1, Email: "info@fake-dental.example.com", Verification: "valid"},
 		Draft:     &store.Draft{ID: 20, ProspectID: 1, ContactID: 10, State: "approved", Subject: "Fake", Body: "Fake body"},
 		Live:      true,
@@ -123,12 +132,22 @@ func TestGuardsInOrder(t *testing.T) {
 			wantOutcome: "dry_run",
 		},
 		{
-			name: "5 confirmation refused",
+			name: "5 protected domain refused",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				in.ConfirmIn = strings.NewReader("yes\n")
+				in.Profile.Name = "agency"
+				in.Profile.FromAddress = "vishal@agency.example.com"
 			},
-			wantOutcome: "refused_confirmation",
-			wantErrSub:  "confirmation not given, nothing sent",
+			wantOutcome: "blocked_primary_domain",
+			wantErrSub:  "profile agency sends from agency.example.com, which is a protected domain",
+		},
+		{
+			name: "5 protected domain allowed with flag",
+			mutate: func(in *GuardInput, fs *fakeGuardStore) {
+				in.Profile.Name = "agency"
+				in.Profile.FromAddress = "vishal@agency.example.com"
+				in.AllowPrimaryDomain = true
+			},
+			wantProceed: true,
 		},
 		{
 			name: "6 outside send window (hour)",
@@ -141,60 +160,67 @@ func TestGuardsInOrder(t *testing.T) {
 		{
 			name: "6 outside send window (weekend)",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				// 2026-12-27 is Sunday
-				in.Now = time.Date(2026, 12, 27, 11, 0, 0, 0, loc)
+				in.Now = time.Date(2026, 12, 27, 11, 0, 0, 0, loc) // Sunday
 			},
 			wantOutcome: "blocked_window",
 			wantErrSub:  "weekend",
 		},
 		{
-			name: "7 protected domain refused",
+			name: "7 daily cap per profile stops at 20",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				in.Config.FromAddress = "vishal@example.com"
-			},
-			wantOutcome: "blocked_primary_domain",
-			wantErrSub:  "protected domain example.com",
-		},
-		{
-			name: "7 protected domain allowed with flag",
-			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				in.Config.FromAddress = "vishal@example.com"
-				in.AllowPrimaryDomain = true
-			},
-			wantProceed: true,
-		},
-		{
-			name: "8 daily cap stops at 20",
-			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				fs.sentToday = 20
+				fs.sentToday["dedicated"] = 20
 			},
 			wantOutcome: "blocked_cap",
 			wantErrSub:  "daily cap reached",
 		},
 		{
-			name: "8 daily cap hard ceiling clamps at 50",
+			name: "7 daily cap isolated per profile",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				in.Config.DailyCap = 100
-				fs.sentToday = 50
+				fs.sentToday["agency"] = 20
+				fs.sentToday["dedicated"] = 0
+			},
+			wantProceed: true,
+		},
+		{
+			name: "7 daily cap hard ceiling clamps at 50",
+			mutate: func(in *GuardInput, fs *fakeGuardStore) {
+				in.Profile.DailyCap = 100
+				fs.sentToday["dedicated"] = 50
 			},
 			wantOutcome: "blocked_cap",
 			wantErrSub:  "50 of 50",
 		},
 		{
-			name: "9 per-domain cap refuses second message in one day",
+			name: "8 per-business-domain cap refuses second message to same site_host",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
-				fs.domainSent["fake-dental.example.com"] = 1
+				fs.hostSent["dedicated|fake-dental.example.com"] = 1
 			},
 			wantOutcome: "blocked_domain_cap",
 			wantErrSub:  "per-domain cap reached",
 		},
 		{
-			name: "10 minimum gap enforced",
+			name: "8 freemail skips per-domain cap completely",
+			mutate: func(in *GuardInput, fs *fakeGuardStore) {
+				in.Contact.Email = "owner@gmail.com"
+				fs.hostSent["dedicated|fake-dental.example.com"] = 1
+			},
+			wantProceed: true,
+		},
+		{
+			name: "9 minimum gap enforced",
 			mutate: func(in *GuardInput, fs *fakeGuardStore) {
 				fs.lastSend = in.Now.Add(-15 * time.Second)
 			},
 			wantOutcome: "blocked_gap",
 			wantErrSub:  "minimum gap",
+		},
+		{
+			name: "10 confirmation refused",
+			mutate: func(in *GuardInput, fs *fakeGuardStore) {
+				in.ConfirmIn = strings.NewReader("yes\n")
+			},
+			wantOutcome: "refused_confirmation",
+			wantErrSub:  "confirmation not given, nothing sent",
 		},
 	}
 
@@ -226,57 +252,62 @@ func TestGuardsInOrder(t *testing.T) {
 	}
 }
 
-func TestFreeMailPerDomainCap(t *testing.T) {
-	// Business A already received a send today (recorded under its website_host).
-	// Business B also uses gmail.com, with a different website_host: must be allowed.
-	in, fs := baseGuardInput(t)
-	in.Business.WebsiteHost = "clinic-b.example.com"
-	in.Contact.Email = "clinicb.owner@gmail.com"
-	fs.domainSent["clinic-a.example.com"] = 1
-	fs.domainSent["gmail.com"] = 1 // even if gmail.com had a legacy count, clinic-b is keyed by its website_host
-
-	out := CheckGuards(in)
-	if !out.Proceed {
-		t.Fatalf("expected different business on gmail.com to proceed, got outcome=%q err=%v", out.Outcome, out.Err)
-	}
-
-	// Second send to Business A (same website_host) on gmail.com: must be refused.
-	in2, fs2 := baseGuardInput(t)
-	in2.Business.WebsiteHost = "clinic-a.example.com"
-	in2.Contact.Email = "staff.a@gmail.com"
-	fs2.domainSent["clinic-a.example.com"] = 1
-
-	out2 := CheckGuards(in2)
-	if out2.Proceed || out2.Outcome != "blocked_domain_cap" {
-		t.Fatalf("expected same business on gmail.com to hit blocked_domain_cap, got proceed=%v outcome=%q err=%v", out2.Proceed, out2.Outcome, out2.Err)
-	}
-
-	// Free-mail recipient with empty website_host skips the per-domain cap.
-	in3, fs3 := baseGuardInput(t)
-	in3.Business.WebsiteHost = ""
-	in3.Contact.Email = "clinic.c@gmail.com"
-	fs3.domainSent["gmail.com"] = 5
-
-	out3 := CheckGuards(in3)
-	if !out3.Proceed {
-		t.Fatalf("expected free-mail with empty website_host to skip per-domain cap, got outcome=%q err=%v", out3.Outcome, out3.Err)
-	}
-}
-
 func TestCheapChecksRunBeforeConfirmation(t *testing.T) {
 	in, fs := baseGuardInput(t)
-	fs.sentToday = 20 // daily cap reached
+	fs.sentToday["dedicated"] = 20
 	prompted := false
-	in.ConfirmPrompt = func() {
-		prompted = true
-	}
+	in.ConfirmPrompt = func() { prompted = true }
 
 	out := CheckGuards(in)
 	if out.Proceed || out.Outcome != "blocked_cap" {
-		t.Fatalf("expected blocked_cap, got proceed=%v outcome=%q err=%v", out.Proceed, out.Outcome, out.Err)
+		t.Fatalf("expected blocked_cap, got %+v", out)
 	}
 	if prompted {
-		t.Fatal("ConfirmPrompt must not be called when a cheap guard (daily cap) already failed")
+		t.Fatal("ConfirmPrompt must not be called when a cheap guard already refused")
+	}
+}
+
+func TestMultipartMessageWithAndWithoutClip(t *testing.T) {
+	in, _ := baseGuardInput(t)
+	clip := &store.Clip{
+		State:  "rendered",
+		MP4URL: "https://clips.example.com/1-2026-12-29.mp4",
+		GIFURL: "https://clips.example.com/1-2026-12-29.gif",
+	}
+	pm, err := PrepareMessage(in.Config, in.Profile, "Fake Dental", "info@fake-dental.example.com", "fake-dental.example.com", "Fake Subject", "Hi,\n\nFake body.\n\n"+UnsubscribeLine, clip)
+	if err != nil {
+		t.Fatalf("PrepareMessage with clip failed: %v", err)
+	}
+	var raw bytes.Buffer
+	if _, err := pm.Msg.WriteTo(&raw); err != nil {
+		t.Fatal(err)
+	}
+	mime := raw.String()
+	if !strings.Contains(mime, "multipart/alternative") {
+		t.Fatalf("expected multipart/alternative:\n%s", mime)
+	}
+	plainIdx := strings.Index(mime, "text/plain")
+	htmlIdx := strings.Index(mime, "text/html")
+	if plainIdx < 0 || htmlIdx < 0 || plainIdx > htmlIdx {
+		t.Fatalf("expected text/plain before text/html (plain=%d html=%d)", plainIdx, htmlIdx)
+	}
+	if !strings.Contains(pm.HTMLBody, clip.GIFURL) || !strings.Contains(pm.HTMLBody, clip.MP4URL) {
+		t.Fatalf("HTML body missing clip URLs: %s", pm.HTMLBody)
+	}
+	if strings.Contains(strings.ToLower(mime), "base64") {
+		t.Fatal("message must not contain base64 image bytes")
+	}
+	if !strings.Contains(mime, "List-Unsubscribe-Post: List-Unsubscribe=One-Click") {
+		t.Fatal("missing List-Unsubscribe-Post header")
+	}
+
+	// Without clip: no HTML block at all.
+	pmNoClip, err := PrepareMessage(in.Config, in.Profile, "Fake Dental", "info@fake-dental.example.com", "fake-dental.example.com", "Fake Subject", "Hi,\n\nFake body.\n\n"+UnsubscribeLine, nil)
+	if err != nil {
+		t.Fatalf("PrepareMessage without clip failed: %v", err)
+	}
+	if pmNoClip.HTMLBody != "" {
+		t.Fatalf("expected no HTML block when no clip exists, got: %q", pmNoClip.HTMLBody)
 	}
 }
 
@@ -284,11 +315,11 @@ func TestAppendUnsubscribeLineOnce(t *testing.T) {
 	body := "Hi,\n\nFake body."
 	once := AppendUnsubscribeLine(body, "unsubscribe@example.com")
 	if !strings.Contains(once, UnsubscribeLine) {
-		t.Fatalf("expected unsubscribe line to be appended: %q", once)
+		t.Fatalf("expected unsubscribe line appended: %q", once)
 	}
 	twice := AppendUnsubscribeLine(once, "unsubscribe@example.com")
 	if strings.Count(twice, UnsubscribeLine) != 1 {
-		t.Fatalf("expected unsubscribe line exactly once, got: %q", twice)
+		t.Fatalf("expected unsubscribe line exactly once: %q", twice)
 	}
 }
 
@@ -302,9 +333,9 @@ func TestReviewDoesNotImportSend(t *testing.T) {
 	for _, pkg := range pkgs {
 		for fileName, f := range pkg.Files {
 			for _, imp := range f.Imports {
-				path := strings.Trim(imp.Path.Value, `"`)
-				if strings.HasSuffix(path, "/internal/send") {
-					t.Fatalf("%s must not import %s", fileName, path)
+				p := strings.Trim(imp.Path.Value, `"`)
+				if strings.HasSuffix(p, "/internal/send") {
+					t.Fatalf("%s must not import %s", fileName, p)
 				}
 			}
 		}

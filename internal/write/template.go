@@ -1,4 +1,4 @@
-package draft
+package write
 
 import (
 	"fmt"
@@ -17,10 +17,13 @@ I asked {{.Assistants}} for the best {{.Category}} in {{.Area}} this week. {{.Ri
 
 The reason is on your site: {{.PageURL}}. {{.Why}}
 
-That is fixable, and it is the whole job I do. I help local businesses show up when someone asks an assistant instead of scrolling a map. If it is useful I will send you the two screenshots and the two things I would change. No charge and no call.
+That is fixable, and it is the whole job I do. I help local businesses show up when someone asks an assistant instead of scrolling a map. If it is useful I will send you the screenshots and the two things I would change. No charge and no call.
 
 {{.FromName}}
 `
+
+// UnsubscribeLine is the exact opt-out line required on every draft.
+const UnsubscribeLine = `If you would rather not hear from me, reply "stop" and I will not write again.`
 
 // WriteDefaultTemplate writes DefaultTemplate to path if it does not already exist.
 func WriteDefaultTemplate(path string) error {

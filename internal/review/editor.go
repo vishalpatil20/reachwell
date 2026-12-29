@@ -6,14 +6,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/vishalpatil20/reachwell/internal/config"
 )
 
-// EditorCommand returns the configured editor command ($EDITOR or notepad.exe).
-func EditorCommand() string {
+// ResolveEditor finds the editor in order: $EDITOR, nano, vi via exec.LookPath.
+func ResolveEditor() (string, []string, error) {
 	if ed := strings.TrimSpace(os.Getenv("EDITOR")); ed != "" {
-		return ed
+		parts := strings.Fields(ed)
+		if len(parts) > 0 {
+			if p, err := exec.LookPath(parts[0]); err == nil {
+				return p, parts[1:], nil
+			}
+		}
 	}
-	return "notepad.exe"
+	for _, cand := range []string{"nano", "vi"} {
+		if p, err := exec.LookPath(cand); err == nil {
+			return p, nil, nil
+		}
+	}
+	return "", nil, &config.RefusedError{Reason: "no editor found, set EDITOR"}
 }
 
 // WriteDraftTempFile writes body to a temporary file inside dataDir and returns its path.
@@ -39,14 +51,13 @@ func WriteDraftTempFile(dataDir string, prospectID int64, body string) (string, 
 }
 
 // BuildEditorCmd constructs the *exec.Cmd to edit filePath.
-func BuildEditorCmd(filePath string) *exec.Cmd {
-	ed := EditorCommand()
-	parts := strings.Fields(ed)
-	if len(parts) == 0 {
-		return exec.Command("notepad.exe", filePath)
+func BuildEditorCmd(filePath string) (*exec.Cmd, error) {
+	bin, extra, err := ResolveEditor()
+	if err != nil {
+		return nil, err
 	}
-	args := append(parts[1:], filePath)
-	return exec.Command(parts[0], args...)
+	args := append(extra, filePath)
+	return exec.Command(bin, args...), nil
 }
 
 // ReadAndRemoveTempFile reads the edited draft body back and removes the temp file.
@@ -60,7 +71,6 @@ func ReadAndRemoveTempFile(path string) (string, error) {
 	return strings.TrimSpace(body), nil
 }
 
-// TempFilePath ensures dataDir exists and returns a clean path.
 func ensureDir(dir string) string {
 	if dir == "" {
 		return filepath.Clean(".")

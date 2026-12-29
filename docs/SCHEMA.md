@@ -5,33 +5,38 @@ Reachwell stores all pipeline state in one SQLite database configured with `WAL`
 ## Tables
 
 - `schema_migrations`: tracks applied forward-only schema versions.
-- `runs`: logs each external-facing command run (`find`, `enrich`, `verify`, `track`) with arguments and summary counts.
+- `runs`: logs each external-facing command run (`find`, `enrich`, `verify`, `clip`, `track`) with arguments and summary counts.
 - `businesses`: stores Google Maps listings deduplicated by `place_id`, `data_id`, `cid`, or `(name, website_host)`.
 - `prospects`: one-to-one queue entry for each business with a website; `state` drives the pipeline.
 - `contacts`: stores discovered or pattern-generated email addresses per prospect along with verification results and `is_primary`.
-- `evidence`: stores the single AI-visibility finding for a prospect that backs its draft.
-- `drafts`: stores every generated and editor-revised draft for a prospect.
-- `sends`: records every live message sent, including `message_id`, `recipient_domain`, and local `sent_on`.
+- `evidence`: stores the single AI-visibility finding and both screenshot paths (`ai_shot_path`, `page_shot_path`) for a prospect.
+- `drafts`: stores every assembled and editor-revised draft along with `mode`, `model`, `grounding`, `ungrounded`, and `words`.
+- `clips`: stores every ffmpeg clip render attempt (`mp4`, `gif`, `poster` paths and public URLs, `gif_bytes`, dimensions, state, and error).
+- `sends`: records every live message sent, including `profile`, `reply_to`, `recipient_domain`, `site_host`, `cap_counted`, and local `sent_on`.
 - `send_attempts`: audit log of every send attempt, including dry runs, guard refusals, and SMTP errors.
 - `replies`: records inbound replies, auto-replies, and unsubscribe requests detected by `track`.
 - `suppressions`: append-only do-not-contact list protected by `BEFORE DELETE` and `BEFORE UPDATE OF email` triggers.
 
 ## Indexes
 
-- `ix_runs_kind` on `runs(kind, id DESC)`: serves `LastRunByKind` for `status`; without it, finding the latest run of a kind scans the entire `runs` table.
-- `ux_businesses_place_id` on `businesses(place_id) WHERE place_id IS NOT NULL`: enforces deduplication and serves `place_id` lookups during `find` upserts; without it, every listing would require a full scan of `businesses` and duplicate place IDs could be inserted.
-- `ix_businesses_website_host` on `businesses(website_host)`: serves host-level lookups and grouping across businesses; without it, filtering by website host scans all businesses.
-- `ix_businesses_name_host` on `businesses(name, website_host)`: serves the fallback deduplication match in `find` when `place_id`, `data_id`, and `cid` are absent; without it, fallback matching scans all businesses.
-- `ix_prospects_state` on `prospects(state, id)`: serves oldest-first queue queries (`enrich`, `draft --pending`, `review`, `send --next`) and `status` state counts; without it, every stage scans the entire `prospects` table and sorts by `id`.
-- `ix_contacts_email` on `contacts(email)`: serves sender-address matching in `track` when `In-Reply-To` and `References` are missing; without it, each inbound message scans all contacts.
-- `ix_contacts_prospect` on `contacts(prospect_id, is_primary DESC)`: serves `contacts --prospect` and primary contact lookups; without it, fetching a prospect's contacts scans and sorts the `contacts` table.
-- `ix_contacts_verification` on `contacts(verification, id)`: serves `verify` selecting oldest `unverified` contacts; without it, every verification batch scans all contacts.
-- `ix_drafts_state` on `drafts(state, id)`: serves filtering drafts by review state; without it, state-based draft queries scan all drafts.
-- `ix_drafts_prospect` on `drafts(prospect_id, revision DESC)`: serves fetching the latest draft revision for a prospect in `draft`, `review`, `send`, and `track`; without it, every latest-draft lookup scans and sorts all drafts.
-- `ix_sends_sent_on` on `sends(sent_on)`: serves the daily cap count in `send` and `status`; without it, counting today's sends scans the entire `sends` history.
-- `ix_sends_domain_day` on `sends(recipient_domain, sent_on)`: serves the per-domain daily cap check in `send`; without it, checking domain volume scans all sends for the day or the whole table.
-- `ix_sends_to` on `sends(to_address)`: serves recipient history lookups by address; without it, querying sends to an address scans all rows in `sends`.
-- `ix_sends_prospect` on `sends(prospect_id)`: serves looking up sends belonging to a prospect; without it, joining or filtering sends by prospect scans all sends.
-- `ix_attempts_at` on `send_attempts(at)`: serves chronological audit queries on send attempts; without it, time-ordered audit queries scan and sort `send_attempts`.
-- `ix_replies_prospect` on `replies(prospect_id)`: serves fetching replies for a prospect; without it, checking replies by prospect scans all replies.
-- `ix_replies_from` on `replies(from_address)`: serves lookup of replies by sender address; without it, sender queries scan all replies.
+- `ix_runs_kind` on `runs(kind, id DESC)`: serves `LastRunByKind` for `status`; without it, finding the latest run scans the entire `runs` table.
+- `ux_businesses_place_id` on `businesses(place_id) WHERE place_id IS NOT NULL`: enforces listing uniqueness and serves `place_id` upsert lookups in `find`; without it, upserts scan `businesses` and duplicate place IDs could be inserted.
+- `ix_businesses_website_host` on `businesses(website_host)`: serves site-level lookups in `enrich` and host matching; without it, host queries scan `businesses`.
+- `ix_businesses_name_host` on `businesses(name, website_host)`: serves the fallback deduplication match in `find` when `place_id`, `data_id`, and `cid` are absent; without it, fallback matching scans `businesses`.
+- `ix_prospects_state` on `prospects(state, id)`: serves oldest-first queue claims (`state = ? ORDER BY id LIMIT ?`) across `enrich`, `write --pending`, `review`, `send --next`, and `status`; without it, every stage scans and sorts `prospects`.
+- `ix_contacts_email` on `contacts(email)`: serves sender-address fallback matching in `track`; without it, every inbound message scans `contacts`.
+- `ix_contacts_prospect` on `contacts(prospect_id, is_primary DESC)`: serves `contacts --prospect` and primary contact lookups in `write`, `review`, and `send`; without it, each lookup scans and sorts `contacts`.
+- `ix_contacts_verification` on `contacts(verification, id)`: serves `verify` claiming oldest `unverified` contacts; without it, every verify batch scans `contacts`.
+- `ix_drafts_state` on `drafts(state, id)`: serves pending draft queue lookups; without it, state queries scan `drafts`.
+- `ix_drafts_prospect` on `drafts(prospect_id, revision DESC)`: serves reading the latest revision for a prospect in `write`, `review`, `send`, and `track`; without it, each lookup scans and sorts `drafts`.
+- `ix_clips_prospect` on `clips(prospect_id, id DESC)`: serves fetching the newest clip for a prospect in `write`, `review`, and `send`; without it, each lookup scans and sorts `clips`.
+- `ix_clips_state` on `clips(state, id)`: serves `status` counting clips by render state; without it, counting scans `clips`.
+- `ix_sends_profile_day` on `sends(profile, sent_on)`: serves the per-profile daily cap count in `send` and `status`; without it, counting today's sends for a profile scans `sends`.
+- `ix_sends_sent_on` on `sends(sent_on)`: serves date-wide send counts; without it, daily totals scan `sends`.
+- `ix_sends_site_host_day` on `sends(site_host, sent_on)`: serves the per-business-domain daily cap check in `send`; without it, checking business host volume scans all sends.
+- `ix_sends_to` on `sends(to_address)`: serves recipient address lookups; without it, querying sends by recipient scans `sends`.
+- `ix_sends_prospect` on `sends(prospect_id)`: serves send history lookups for a prospect; without it, joining or filtering sends by prospect scans `sends`.
+- `ix_attempts_at` on `send_attempts(at)`: serves chronological audit queries on `send_attempts`; without it, time-ordered queries scan and sort `send_attempts`.
+- `ix_attempts_prospect` on `send_attempts(prospect_id, id DESC)`: serves per-prospect attempt history lookups; without it, checking attempts for a prospect scans `send_attempts`.
+- `ix_replies_prospect` on `replies(prospect_id)`: serves reply lookups by prospect; without it, checking replies for a prospect scans `replies`.
+- `ix_replies_from` on `replies(from_address)`: serves reply lookups by sender address; without it, sender queries scan `replies`.

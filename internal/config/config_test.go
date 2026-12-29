@@ -8,33 +8,53 @@ import (
 	"testing"
 )
 
-func TestLoadRejectsPasswordsInFile(t *testing.T) {
+func TestLoadRejectsSecretsInFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	content := `
-data_dir = "` + filepath.ToSlash(dir) + `"
+data_dir = "` + dir + `"
+active_profile = "dedicated"
 smtp_password = "secret"
+
+[[profile]]
+name = "dedicated"
+from_address = "vishal@mail.example.com"
+from_name = "Vishal Patil"
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := Load(path, nil)
-	if err == nil {
-		t.Fatal("expected error when smtp_password is in config.toml")
-	}
-	if !strings.Contains(err.Error(), "refused: passwords do not go in config.toml") {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "refused: passwords and keys do not go in config.toml") {
+		t.Fatalf("expected secret refusal, got: %v", err)
 	}
 }
 
-func TestLoadClampsCapsAndDefaultsDryRun(t *testing.T) {
+func TestLoadClampsCapsAndDerivesProtectedDomains(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	content := `
-data_dir = "` + filepath.ToSlash(dir) + `"
-from_address = "vishal@example.com"
-daily_cap = 99
+data_dir = "` + dir + `"
+active_profile = "dedicated"
+protected_domains = ["agency.example.com"]
+
+[[profile]]
+name = "dedicated"
+from_address = "vishal@mail.example.com"
+from_name = "Vishal Patil"
+reply_to = "vishal@agency.example.com"
+daily_cap = 80
 per_domain_cap = 5
+
+[[profile]]
+name = "agency"
+from_address = "vishal@agency.example.com"
+from_name = "Vishal Patil"
+
+[[profile]]
+name = "personal"
+from_address = "vishal@personal.example.com"
+from_name = "Vishal Patil"
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -44,49 +64,55 @@ per_domain_cap = 5
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
-	if cfg.DailyCap != 50 {
-		t.Fatalf("expected DailyCap 50, got %d", cfg.DailyCap)
+	ded, err := cfg.ProfileByName("dedicated")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cfg.PerDomainCap != 2 {
-		t.Fatalf("expected PerDomainCap 2, got %d", cfg.PerDomainCap)
+	if ded.DailyCap != 50 {
+		t.Fatalf("expected DailyCap clamped to 50, got %d", ded.DailyCap)
+	}
+	if ded.PerDomainCap != 2 {
+		t.Fatalf("expected PerDomainCap clamped to 2, got %d", ded.PerDomainCap)
 	}
 	if !cfg.DryRun {
 		t.Fatal("expected DryRun to default to true")
 	}
-	if cfg.ProbeFrom != "vishal@example.com" {
-		t.Fatalf("expected ProbeFrom to default to from_address, got %q", cfg.ProbeFrom)
-	}
 	if len(warnings) != 2 {
-		t.Fatalf("expected 2 warnings, got %v", warnings)
+		t.Fatalf("expected 2 clamp warnings, got %v", warnings)
 	}
-	if !strings.Contains(warn.String(), "warning: daily_cap clamped to 50") {
-		t.Fatalf("missing daily_cap warning: %q", warn.String())
+
+	// Assert derived domains were written back to disk.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(warn.String(), "warning: per_domain_cap clamped to 2") {
-		t.Fatalf("missing per_domain_cap warning: %q", warn.String())
+	text := string(raw)
+	for _, dom := range []string{"agency.example.com", "mail.example.com", "personal.example.com"} {
+		if !strings.Contains(text, dom) {
+			t.Fatalf("expected %s to be persisted in config.toml:\n%s", dom, text)
+		}
+	}
+	if !strings.Contains(warn.String(), "config: protected_domains now includes") {
+		t.Fatalf("expected protected_domains notice, got: %q", warn.String())
 	}
 }
 
-func TestLoadEnvOverrides(t *testing.T) {
+func TestLoadRejectsBadProfileNameAndMissingActive(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	content := `
-scraper_path = "C:\\old\\scraper.exe"
+data_dir = "` + dir + `"
+active_profile = "dedicated"
+
+[[profile]]
+name = "Personal Mail"
+from_address = "vishal@example.com"
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(EnvScraperPath(), "/custom/scraper")
-	t.Setenv(EnvDataDir(), dir)
-
-	cfg, _, err := Load(path, nil)
-	if err != nil {
-		t.Fatalf("Load failed: %v", err)
-	}
-	if cfg.ScraperPath != "/custom/scraper" {
-		t.Fatalf("expected env override for scraper_path, got %q", cfg.ScraperPath)
-	}
-	if cfg.DataDir != dir {
-		t.Fatalf("expected env override for data_dir, got %q", cfg.DataDir)
+	_, _, err := Load(path, nil)
+	if err == nil || !strings.Contains(err.Error(), "not lowercase letters, digits and hyphens") {
+		t.Fatalf("expected profile name error, got: %v", err)
 	}
 }

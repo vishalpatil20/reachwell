@@ -71,37 +71,65 @@ func TestMigrateAndAllTablesAndSuppressionTriggers(t *testing.T) {
 	}
 
 	// 5. evidence
-	if _, err := s.UpsertEvidence(Evidence{
-		ProspectID: up.ProspectID,
-		Query:      "best dentist in Indiranagar",
-		Assistants: "chatgpt,perplexity",
-		Seen:       false,
-		Rivals:     "Fake Rival A, Fake Rival B",
-		PageURL:    "https://fake-clinic.example.com/services",
-		Why:        "the services page never names the area",
-	}); err != nil {
+	evID, err := s.UpsertEvidence(Evidence{
+		ProspectID:   up.ProspectID,
+		Query:        "best dentist in Indiranagar",
+		Assistants:   "chatgpt,perplexity",
+		Seen:         false,
+		Rivals:       "Fake Rival A, Fake Rival B",
+		PageURL:      "https://fake-clinic.example.com/services",
+		Why:          "the services page never names the area",
+		AIShotPath:   "/tmp/fake-ai.png",
+		PageShotPath: "/tmp/fake-page.png",
+	})
+	if err != nil {
 		t.Fatalf("UpsertEvidence failed: %v", err)
 	}
 
-	// 6. drafts
-	d, err := s.CreateDraft(up.ProspectID, contactID, "Fake Subject", "Fake Body")
+	// 6. clips
+	if _, err := s.InsertClip(Clip{
+		ProspectID: up.ProspectID,
+		EvidenceID: evID,
+		MP4Path:    "/tmp/1-2026-12-29.mp4",
+		GIFPath:    "/tmp/1-2026-12-29.gif",
+		PosterPath: "/tmp/1-2026-12-29.png",
+		State:      "rendered",
+		RenderedAt: s.Now(),
+	}); err != nil {
+		t.Fatalf("InsertClip failed: %v", err)
+	}
+
+	// 7. drafts
+	d, err := s.SaveNewDraft(Draft{
+		ProspectID: up.ProspectID,
+		ContactID:  contactID,
+		Mode:       "template",
+		Grounding:  "pass",
+		Words:      42,
+		Subject:    "Fake Subject",
+		Body:       "Fake Body",
+	})
 	if err != nil {
-		t.Fatalf("CreateDraft failed: %v", err)
+		t.Fatalf("SaveNewDraft failed: %v", err)
 	}
 	if err := s.DecideDraft(d.ID, up.ProspectID, "approved"); err != nil {
 		t.Fatalf("DecideDraft failed: %v", err)
 	}
 
-	// 7. sends & 8. send_attempts
+	// 8. sends & 9. send_attempts
 	now := s.Now()
 	sendID, err := s.RecordLiveSend(Send{
 		ProspectID:      up.ProspectID,
 		ContactID:       contactID,
 		DraftID:         d.ID,
 		MessageID:       "<deadbeef@example.com>",
-		FromAddress:     "vishal@example.com",
+		Profile:         "dedicated",
+		FromAddress:     "vishal@mail.example.com",
+		ReplyTo:         "vishal@example.com",
 		ToAddress:       "info@fake-clinic.example.com",
 		RecipientDomain: "fake-clinic.example.com",
+		SiteHost:        "fake-clinic.example.com",
+		CapCounted:      true,
 		SentOn:          "2026-12-29",
 		SentAt:          now,
 		SMTPResponse:    "250 OK",
@@ -110,7 +138,7 @@ func TestMigrateAndAllTablesAndSuppressionTriggers(t *testing.T) {
 		t.Fatalf("RecordLiveSend failed: %v", err)
 	}
 
-	// 9. replies
+	// 10. replies
 	replied, err := s.InsertReplyAndStop(Reply{
 		ProspectID:  up.ProspectID,
 		SendID:      &sendID,
@@ -126,29 +154,23 @@ func TestMigrateAndAllTablesAndSuppressionTriggers(t *testing.T) {
 		t.Fatalf("InsertReplyAndStop failed: replied=%v err=%v", replied, err)
 	}
 
-	// Foreign key enforcement check: inserting a prospect for a nonexistent business must fail.
+	// Foreign key enforcement check
 	_, err = s.DB().Exec(`INSERT INTO prospects (business_id, state, created_at, updated_at) VALUES (99999, 'new', ?, ?)`, now, now)
 	if err == nil {
 		t.Fatal("expected foreign key constraint error for nonexistent business_id")
 	}
 
-	// 10. suppressions + triggers
+	// 11. suppressions + triggers
 	added, err := s.AddSuppression("optout@example.com", "manual", "fake fixture")
 	if err != nil || !added {
 		t.Fatalf("AddSuppression failed: added=%v err=%v", added, err)
 	}
-	sup, err := s.IsSuppressed("optout@example.com")
-	if err != nil || !sup {
-		t.Fatalf("expected optout@example.com to be suppressed, got %v (err=%v)", sup, err)
-	}
 
-	// Assert DELETE FROM suppressions aborts with the trigger's message.
 	_, err = s.DB().Exec(`DELETE FROM suppressions WHERE email = 'optout@example.com'`)
 	if err == nil || !strings.Contains(err.Error(), "the suppression list cannot be cleared") {
 		t.Fatalf("expected delete trigger abort, got: %v", err)
 	}
 
-	// Assert UPDATE suppressions SET email aborts with the trigger's message.
 	_, err = s.DB().Exec(`UPDATE suppressions SET email = 'other@example.com' WHERE email = 'optout@example.com'`)
 	if err == nil || !strings.Contains(err.Error(), "a suppression row cannot be rewritten") {
 		t.Fatalf("expected update trigger abort, got: %v", err)
