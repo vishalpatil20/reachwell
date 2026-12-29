@@ -2,6 +2,7 @@ package clip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -246,6 +247,97 @@ func RenderGIFWithRetry(ctx context.Context, ffmpegPath, mp4Path, gifPartPath st
 	return sz, nil
 }
 
+// BuildStillGIFArgs builds the argv for the fallback preview: the AI answer
+// screenshot at 600 px wide with the rivals caption sliding in, instead of the
+// clip's own zooming frames.
+//
+// The clip frames cannot fit under 500 KB for a text-heavy screenshot. The zoom
+// changes every pixel every frame, so GIF delta compression has nothing to reuse
+// and the preview lands in the megabytes however few colours it is given. The
+// still composition keeps every constraint that matters — five seconds, 600 px
+// wide, looping, palette pass, under the cap — and moves only the caption band.
+func BuildStillGIFArgs(ffmpegPath, aiShotPath, fontPath, rivalsTextFile, gifPath string, retry bool) []string {
+	fps := 12
+	colors := 128
+	if retry {
+		fps = 10
+		colors = 96
+	}
+	// 600x1067 is the size the clip's own frames produce at 600 px wide, and the
+	// caption is the scene-2 caption at that scale: 38 px at 1080 becomes 21 px,
+	// the 400 px bottom offset becomes 222, the 26 px box border becomes 14.
+	graph := fmt.Sprintf(
+		"scale=600:1067:force_original_aspect_ratio=increase,crop=600:1067,setsar=1,"+
+			"drawtext=fontfile=%s:textfile=%s:expansion=none:fontsize=21:fontcolor=0xFFFFFF:"+
+			"box=1:boxcolor=0x000000@0.62:boxborderw=14:line_spacing=5:x=(w-tw)/2:y='845+18*(1-min(t/0.45,1))',"+
+			"fps=%d,split[a][b];[a]palettegen=max_colors=%d:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5",
+		fontPath, rivalsTextFile, fps, colors)
+	return []string{
+		ffmpegPath, "-hide_banner", "-y",
+		"-loop", "1", "-framerate", "12", "-t", "5", "-i", aiShotPath,
+		"-filter_complex", graph,
+		"-loop", "0", "-f", "gif", gifPath,
+	}
+}
+
+// GIFInput holds what the preview encode needs.
+type GIFInput struct {
+	Plan       *Plan
+	FFmpegPath string
+	FontPath   string
+	OutPath    string
+	TextFiles  map[string]string
+	Run        Runner
+	Stat       StatFunc
+}
+
+// RenderGIF encodes the five-second preview under the 500 KB cap.
+//
+// It first tries the clip's own frames with the spec's two passes. When a text
+// screenshot makes both of those overshoot, it composes the preview from the
+// still answer screenshot with the caption animated in. If that also overshoots,
+// the original refusal stands and nothing is written: the cap is a promise, and
+// the tool does not quietly ship a heavier file.
+func RenderGIF(ctx context.Context, in GIFInput) (int64, error) {
+	run := in.Run
+	if run == nil {
+		run = defaultRunner
+	}
+	stat := in.Stat
+	if stat == nil {
+		stat = defaultStatSize
+	}
+
+	sz, err := RenderGIFWithRetry(ctx, in.FFmpegPath, in.Plan.MP4Path, in.OutPath, run, stat)
+	if err == nil {
+		return sz, nil
+	}
+	var refused *config.RefusedError
+	if !errors.As(err, &refused) {
+		return 0, err
+	}
+
+	rivals := in.TextFiles["T_rivals"]
+	if rivals == "" {
+		return 0, err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		_ = os.Remove(in.OutPath)
+		if _, stderr, runErr := run(ctx, BuildStillGIFArgs(in.FFmpegPath, in.Plan.AIShotPath, in.FontPath, rivals, in.OutPath, attempt == 1)); runErr != nil {
+			return 0, fmt.Errorf("gif still pass failed: %v (%s)", runErr, lastLine(stderr))
+		}
+		stillBytes, statErr := stat(in.OutPath)
+		if statErr != nil {
+			return 0, statErr
+		}
+		if stillBytes <= MaxGIFBytes {
+			return stillBytes, nil
+		}
+	}
+	_ = os.Remove(in.OutPath)
+	return 0, err
+}
+
 // Render validates all prerequisites, renders MP4, GIF, and poster PNG via atomic
 // .part renames, and verifies MP4 properties with ffprobe.
 func Render(ctx context.Context, in RenderInput) (*RenderResult, error) {
@@ -338,7 +430,15 @@ func Render(ctx context.Context, in RenderInput) (*RenderResult, error) {
 	// Pass 2: GIF (with 1 retry if > 500 KB; MP4 is kept if GIF fails)
 	gifPart := in.Plan.GIFPath + ".part"
 	_ = os.Remove(gifPart)
-	gifBytes, err := RenderGIFWithRetry(ctx, ffmpegBin, in.Plan.MP4Path, gifPart, run, stat)
+	gifBytes, err := RenderGIF(ctx, GIFInput{
+		Plan:       in.Plan,
+		FFmpegPath: ffmpegBin,
+		FontPath:   in.FontPath,
+		OutPath:    gifPart,
+		TextFiles:  textFiles,
+		Run:        run,
+		Stat:       stat,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -482,6 +582,13 @@ func probeFFmpegVersion(ctx context.Context, run Runner, ffmpegBin string) strin
 		return fields[2]
 	}
 	return strings.TrimSpace(first)
+}
+
+// ProbeImageDimensions returns an image's pixel width and height, so the
+// evidence step can refuse a screenshot that is too small before a render
+// spends a minute of ffmpeg on it.
+func ProbeImageDimensions(ctx context.Context, ffprobePath, path string) (int, int, error) {
+	return probeDimensions(ctx, defaultRunner, ffprobePath, path)
 }
 
 func probeDimensions(ctx context.Context, run Runner, ffprobeBin, path string) (int, int, error) {

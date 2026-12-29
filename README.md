@@ -13,8 +13,10 @@ Reachwell is a single Go binary that runs a nine-stage cold outreach pipeline fo
              Fetches up to 5 public pages per site; writes contacts.
 3. verify    reachwell verify --limit 25
              Runs syntax, MX, and SMTP RCPT checks; updates contact verification state.
-4. evidence  reachwell evidence set --prospect 12 --query "..." --ai-shot ... --page-shot ...
-             Writes the AI-visibility finding and absolute screenshot paths to SQLite.
+4. evidence  reachwell capture --prospect 12
+             Asks the finding, picks up the two screenshots you took, copies them into the data
+             directory, writes the finding to SQLite, then runs the clip preflight and render in
+             the same pass. `evidence set` still works alone for scripting.
 5. write     reachwell write --prospect 12
              Drafts via local Ollama or template, enforces grounding, writes drafts.
 6. clip      reachwell clip --prospect 12
@@ -25,6 +27,24 @@ Reachwell is a single Go binary that runs a nine-stage cold outreach pipeline fo
              Sends one guarded multipart/alternative message over SMTP; writes sends and send_attempts.
 9. track     reachwell track
              Reads profile inboxes read-only over IMAP; writes replies and stops sequences.
+```
+
+### The evidence step in one command
+
+Take the two screenshots yourself first: ask the assistant the question, capture the answer, open the prospect's page, capture that. Reachwell never drives a browser and never writes down what an assistant said, because the clip has to show what you actually saw.
+
+Everything after that is `reachwell capture`. It reads `~/Pictures/Screenshots`, `~/Pictures`, `~/Screenshots` and `~/Desktop` (plus any `--dir` you pass), lists what it found with times and sizes, asks which image is the answer and which is the page, copies both into the data directory as `12-ai-2026-12-29.png` and `12-page-2026-12-29.png`, then asks the four facts only you can supply: what you asked, which assistants answered, which businesses came up instead, and one sentence in your own words on why they were missed. The page URL defaults to their homepage and has to be on their own site.
+
+A rejected answer costs one more line, not the whole run: a `--why` over 300 characters, a page URL on the wrong host, or a screenshot under 720 px is refused at the question, before anything is written.
+
+The finding is saved before the render, so a missing font or a broken ffmpeg does not cost you the answers. Re-running `reachwell capture --prospect 12` offers to keep the two screenshots and prefills every answer from the saved row.
+
+Every question takes a flag, so the same command scripts. With `--yes` nothing is asked: pass `--seen`, `--query`, `--assistants`, `--rivals`, `--page` and `--why`, and only the screenshots are inferred from the two newest files.
+
+```
+reachwell capture [--prospect <id>] [--query <q>] [--assistants <list>] [--seen no|yes]
+                  [--rivals ...] [--page ...] [--why ...] [--ai-shot ...] [--page-shot ...]
+                  [--dir <screenshot dir>] [--yes]
 ```
 
 ## 3. Linux quickstart (Ubuntu 24.04 LTS)
@@ -64,16 +84,7 @@ go build -o reachwell ./cmd/reachwell
 ./reachwell find --category "dental clinic" --area "Indiranagar, Bengaluru" --limit 10
 ./reachwell enrich --limit 10
 ./reachwell verify --limit 10
-./reachwell evidence set --prospect 1 \
-  --query "best dentist in Indiranagar" \
-  --assistants chatgpt,perplexity \
-  --seen no \
-  --rivals "Competitor A, Competitor B" \
-  --page https://example.com/services \
-  --why "the services page does not mention Indiranagar or implants" \
-  --ai-shot ~/.config/reachwell/screenshots/1-ai.png \
-  --page-shot ~/.config/reachwell/screenshots/1-page.png
-./reachwell clip --prospect 1
+./reachwell capture --prospect 1
 ./reachwell write --prospect 1
 ./reachwell review
 ./reachwell send --next
@@ -94,6 +105,8 @@ Reachwell uses three sending profiles—`dedicated`, `agency`, and `personal`—
 ## 6. The clip, and why it is never attached
 
 `reachwell clip` produces three files from your screenshots: a 25-second 1080x1920 H.264 MP4, a 5-second looping 600 px wide GIF preview under 500 KB, and a 1080x1920 poster PNG. The email never attaches any of them: the HTML part embeds the GIF as a linked `<img>` pointing to the MP4 alongside a plain play link, and the `text/plain` part carries both URLs as two lines. Attachments count toward message size, and Gmail clips messages over roughly 100 KB behind a "View entire message" link—meaning an attached video turns your cold email into a message most recipients never open. Referencing the clip by URL keeps the entire `multipart/alternative` message around 11 KB (hard-capped at 60 KB), while text-only clients still receive both URLs cleanly.
+
+The GIF is encoded from the clip's own frames first, then retried at 10 fps and 96 colours. A page of text does not fit either pass: the zoom moves every pixel every frame, so GIF delta compression has nothing to reuse, and a full text page measured 5.7 MB that way. When both passes come in over 500 KB the preview falls back to a still composition of the answer screenshot with the rivals caption sliding in, which is the clip's second scene without the zoom, and that lands around 115 KB. The cap is never raised and nothing is silently shipped over it: if the still composition is also over 500 KB, the render refuses and the MP4 stays on disk.
 
 ## 7. Safety defaults
 
@@ -133,7 +146,7 @@ Take your own advice on this: you sell visibility advice to local businesses for
 - **Phase 1**: Go `1.27.5` (`CGO_ENABLED=0`), Git.
 - **Phase 2**: `gosom/google-maps-scraper` `v1.33.0` and its Playwright browser runtime.
 - **Phase 3**: nothing new.
-- **Phase 4**: nothing new (you capture the screenshots yourself).
+- **Phase 4**: nothing new (you capture the screenshots yourself; `reachwell capture` does the rest).
 - **Phase 5**: Ollama with `qwen2.5:7b-instruct`.
 - **Phase 6**: `ffmpeg` 6.1.1+ (`ffprobe`) and one TrueType font file (`DejaVuSans-Bold.ttf` on Ubuntu, `Arial Bold.ttf` on macOS).
 - **Phase 7**: SMTP host, username, and `REACHWELL_SMTP_PASSWORD_<NAME>`.
@@ -203,6 +216,7 @@ reachwell status     [--profile <name>]
 reachwell find       --category <cat> --area <area> [--limit 40] [--print-command]
 reachwell enrich     [--limit 25]
 reachwell verify     [--limit 25] [--probe-from <addr>]
+reachwell capture    [--prospect <id>] [--yes] [--query ... --assistants ... --seen ... --rivals ... --page ... --why ... --ai-shot ... --page-shot ... --dir ...]
 reachwell evidence   set --prospect <id> --query <q> --assistants <list> --seen no|yes [--rivals ... --page ... --why ... --ai-shot ... --page-shot ...]
 reachwell evidence   show --prospect <id>
 reachwell write      --prospect <id> | --pending [--mode llm|template]

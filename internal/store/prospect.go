@@ -357,3 +357,41 @@ func (s *Store) CountProspectsByState() (map[string]int, error) {
 	}
 	return counts, rows.Err()
 }
+
+// ListProspectsWithoutEvidence returns prospects that have no evidence row yet,
+// oldest first, so `capture` can offer a numbered list instead of making the
+// operator look up an ID.
+func (s *Store) ListProspectsWithoutEvidence(limit int) ([]ProspectWithBusiness, error) {
+	rows, err := s.db.Query(`
+		SELECT p.id, p.business_id, p.state, p.note, p.created_at, p.updated_at,
+		       b.id, COALESCE(b.place_id, ''), COALESCE(b.data_id, ''), COALESCE(b.cid, ''),
+		       b.name, b.category, b.area, b.address, b.phone, b.website, b.website_host,
+		       b.created_at, b.updated_at
+		FROM prospects p
+		JOIN businesses b ON b.id = p.business_id
+		LEFT JOIN evidence e ON e.prospect_id = p.id
+		WHERE e.id IS NULL
+		ORDER BY p.id ASC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ProspectWithBusiness
+	for rows.Next() {
+		var pw ProspectWithBusiness
+		if err := rows.Scan(
+			&pw.Prospect.ID, &pw.Prospect.BusinessID, &pw.Prospect.State, &pw.Prospect.Note,
+			&pw.Prospect.CreatedAt, &pw.Prospect.UpdatedAt,
+			&pw.Business.ID, &pw.Business.PlaceID, &pw.Business.DataID, &pw.Business.CID,
+			&pw.Business.Name, &pw.Business.Category, &pw.Business.Area, &pw.Business.Address,
+			&pw.Business.Phone, &pw.Business.Website, &pw.Business.WebsiteHost,
+			&pw.Business.CreatedAt, &pw.Business.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, pw)
+	}
+	return out, rows.Err()
+}

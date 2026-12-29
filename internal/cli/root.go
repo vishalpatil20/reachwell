@@ -86,6 +86,7 @@ func NewRootCmd() *cobra.Command {
 		newEnrichCmd(flags),
 		newVerifyCmd(flags),
 		newEvidenceCmd(flags),
+		newCaptureCmd(flags),
 		newWriteCmd(flags),
 		newClipCmd(flags),
 		newReviewCmd(flags),

@@ -76,6 +76,57 @@ captured    2026-12-29 17:29 IST
 usable      yes
 ```
 
+### The same step as one command
+
+`reachwell capture` is the same stage with the filing removed: it finds the screenshots, asks the facts, writes the evidence row, then runs the preflight and the render. The transcript below is a real run against a scratch data directory, with two stand-in 1080x1920 PNG fixtures. Prompts and the piped answers share a line because stdin was a pipe; the answers are shown after their prompts for reading.
+
+```text
+capture: prospect 4  Fourth Test Dental · dental clinic · Whitefield, Bengaluru
+
+  1/4  the finding
+       did Fourth Test Dental appear in that answer? (y/n): n
+       what you asked the assistant (edit it if you typed something else) [best dental clinic in Whitefield]: <enter>
+       which assistants answered, comma separated (chatgpt, perplexity, gemini, copilot, google-ai-overviews): chatgpt, perplexity
+       which businesses the answer named instead, comma separated: Smile Care, 32 Pearls
+       the page on their own site that the finding points at [https://fourth-test.example.com/]: https://fourth-test.example.com/treatments
+       one sentence, your own words, on why they were missed: <379 characters>
+       that is 379 characters and the limit is 300; cut it down
+       one sentence, your own words, on why they were missed: their page never names Whitefield
+  2/4  screenshots
+       looked in /tmp/rw-e2e/shots
+        1  Screenshot from 2026-12-29 21-40-00.png      21:40  1080x1920    28 KB
+        2  page-real.png                                21:38  1080x1920    28 KB
+        3  answer-real.png                              21:38  1080x1920   204 KB
+        4  Screenshot from 2026-12-29 21-38-00.png      21:38  1080x1920    27 KB
+       which one shows the assistant's answer [2]: 9
+       enter a number between 1 and 4
+       which one shows the assistant's answer [2]: <enter>
+       which one shows Fourth Test Dental's own page [1]: 2
+       that is the same file as the other shot; pick a different one
+       which one shows Fourth Test Dental's own page [1]: 1
+       copied 4-ai-2026-12-29.png and 4-page-2026-12-29.png into /tmp/rw-e2e/screenshots
+evidence: prospect 4, seen no, rivals 2, captured 2026-12-29
+
+  3/4  preflight
+       clip --check: prospect 4
+         evidence    seen no                                            ok
+         ffmpeg      /opt/instinct/media/bin/ffmpeg                     ok           8.1.3-instinct
+         font        /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ok
+         ai shot     /tmp/rw-e2e/screenshots/4-ai-2026-12-29.png        ok           1080x1920
+         page shot   /tmp/rw-e2e/screenshots/4-page-2026-12-29.png      ok           1080x1920
+         output dir  /tmp/rw-e2e/clips                                  ok           writable
+         missing: nothing
+
+  4/4  render
+clip: prospect 4, mp4 25.0s 1080x1920 0.5 MB, gif 5.0s 600x1067 46 KB, poster 1080x1920
+clip: files /tmp/rw-e2e/clips/4-2026-12-29.mp4 /tmp/rw-e2e/clips/4-2026-12-29.gif /tmp/rw-e2e/clips/4-2026-12-29.png
+clip: urls https://files.example.test/clips/4-2026-12-29.mp4 https://files.example.test/clips/4-2026-12-29.gif https://files.example.test/clips/4-2026-12-29.png
+next: reachwell write --prospect 4
+      reachwell review
+```
+
+The render above ran on `ffmpeg 8.1.3`, not the 6.1.1 quoted in Phase 6, because that is what this machine has. One behaviour differs on a text-heavy answer screenshot, and it is recorded here rather than hidden: encoding the GIF from the clip's own frames produced 5,667 KB on a full page of text (the zoom changes every pixel every frame, so GIF delta compression reuses nothing), and both spec passes refused. The preview now falls back to a still composition of the answer screenshot with the rivals caption sliding in, which produced 115 KB for that fixture. The 500 KB cap is unchanged and the render still refuses rather than shipping a heavier file.
+
 ## Phase 5: write, with the grounding check
 
 ```text

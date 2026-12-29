@@ -169,3 +169,90 @@ func TestGIFRetryAndRefusalOver500KB(t *testing.T) {
 		t.Fatalf("expected refusal naming 640 KB and 500 KB, got: %v", err)
 	}
 }
+
+func TestStillGIFArgsComposeFromTheAnswerShot(t *testing.T) {
+	argv := strings.Join(BuildStillGIFArgs("ffmpeg", "/tmp/12-ai.png", "/tmp/font.ttf", "/tmp/T_rivals.txt", "/tmp/out.gif", false), " ")
+	for _, want := range []string{
+		"-i /tmp/12-ai.png",
+		"scale=600:1067",
+		"textfile=/tmp/T_rivals.txt",
+		"fps=12",
+		"max_colors=128",
+		"-t 5",
+		"-loop 0",
+	} {
+		if !strings.Contains(argv, want) {
+			t.Fatalf("still gif pass missing %q: %s", want, argv)
+		}
+	}
+	retry := strings.Join(BuildStillGIFArgs("ffmpeg", "/tmp/12-ai.png", "/tmp/font.ttf", "/tmp/T_rivals.txt", "/tmp/out.gif", true), " ")
+	for _, want := range []string{"fps=10", "max_colors=96"} {
+		if !strings.Contains(retry, want) {
+			t.Fatalf("still gif retry missing %q: %s", want, retry)
+		}
+	}
+}
+
+func TestRenderGIFFallsBackToTheStillComposition(t *testing.T) {
+	var runs [][]string
+	run := func(_ context.Context, argv []string) (string, string, error) {
+		runs = append(runs, argv)
+		return "", "", nil
+	}
+	// The clip frames overshoot the cap; the still composition fits.
+	stat := func(path string) (int64, error) {
+		for _, argv := range runs {
+			if strings.Contains(strings.Join(argv, " "), "-i /tmp/12-ai.png") {
+				return 180 * 1024, nil
+			}
+		}
+		return 640 * 1024, nil
+	}
+	plan := &Plan{
+		ProspectID: 12,
+		MP4Path:    "/tmp/12.mp4",
+		GIFPath:    "/tmp/12.gif",
+		AIShotPath: "/tmp/12-ai.png",
+		Texts:      map[string]string{"T_rivals": "Shown by ChatGPT: Rival"},
+	}
+	n, err := RenderGIF(context.Background(), GIFInput{
+		Plan:       plan,
+		FFmpegPath: "ffmpeg",
+		FontPath:   "/tmp/font.ttf",
+		OutPath:    "/tmp/12.gif.part",
+		TextFiles:  map[string]string{"T_rivals": "/tmp/T_rivals.txt"},
+		Run:        run,
+		Stat:       stat,
+	})
+	if err != nil {
+		t.Fatalf("expected the still composition to save the render: %v", err)
+	}
+	if n != 180*1024 {
+		t.Fatalf("expected the still size, got %d", n)
+	}
+	if len(runs) != 3 {
+		t.Fatalf("expected 2 clip passes then 1 still pass, got %d runs", len(runs))
+	}
+	if !strings.Contains(strings.Join(runs[2], " "), "/tmp/T_rivals.txt") {
+		t.Fatalf("third pass must be the still composition, got %v", runs[2])
+	}
+}
+
+func TestRenderGIFRefusesWhenEveryPassIsTooBig(t *testing.T) {
+	run := func(_ context.Context, argv []string) (string, string, error) { return "", "", nil }
+	stat := func(string) (int64, error) { return 640 * 1024, nil }
+	plan := &Plan{ProspectID: 12, MP4Path: "/tmp/12.mp4", AIShotPath: "/tmp/12-ai.png"}
+
+	_, err := RenderGIF(context.Background(), GIFInput{
+		Plan:       plan,
+		FFmpegPath: "ffmpeg",
+		FontPath:   "/tmp/font.ttf",
+		OutPath:    t.TempDir() + "/out.gif.part",
+		TextFiles:  map[string]string{"T_rivals": "/tmp/T_rivals.txt"},
+		Run:        run,
+		Stat:       stat,
+	})
+	if err == nil || !strings.Contains(err.Error(), "500 KB") {
+		t.Fatalf("expected a refusal naming the 500 KB cap, got: %v", err)
+	}
+}
