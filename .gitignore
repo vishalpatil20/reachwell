@@ -1,0 +1,5 @@
+reachwell.exe
+*.db
+*.db-wal
+*.db-shm
+runs/
