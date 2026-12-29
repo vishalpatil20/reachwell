@@ -94,6 +94,7 @@ func NewRootCmd() *cobra.Command {
 		newTrackCmd(flags),
 		newContactsCmd(flags),
 		newSuppressCmd(flags),
+		newUICmd(flags),
 	)
 
 	return root

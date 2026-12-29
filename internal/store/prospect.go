@@ -395,3 +395,51 @@ func (s *Store) ListProspectsWithoutEvidence(limit int) ([]ProspectWithBusiness,
 	}
 	return out, rows.Err()
 }
+
+// ListAllProspects returns all prospects joined with their business, oldest first, up to limit.
+func (s *Store) ListAllProspects(limit int) ([]ProspectWithBusiness, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`
+		SELECT p.id, p.business_id, p.state, p.note, p.created_at, p.updated_at,
+		       b.id, COALESCE(b.place_id, ''), COALESCE(b.data_id, ''), COALESCE(b.cid, ''),
+		       b.name, b.category, b.area, b.address, b.phone, b.website, b.website_host,
+		       b.rating, b.review_count, b.created_at, b.updated_at
+		FROM prospects p
+		JOIN businesses b ON b.id = p.business_id
+		ORDER BY p.id ASC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ProspectWithBusiness
+	for rows.Next() {
+		var pw ProspectWithBusiness
+		var rating sql.NullFloat64
+		var revCount sql.NullInt64
+		if err := rows.Scan(
+			&pw.Prospect.ID, &pw.Prospect.BusinessID, &pw.Prospect.State, &pw.Prospect.Note,
+			&pw.Prospect.CreatedAt, &pw.Prospect.UpdatedAt,
+			&pw.Business.ID, &pw.Business.PlaceID, &pw.Business.DataID, &pw.Business.CID,
+			&pw.Business.Name, &pw.Business.Category, &pw.Business.Area, &pw.Business.Address,
+			&pw.Business.Phone, &pw.Business.Website, &pw.Business.WebsiteHost,
+			&rating, &revCount, &pw.Business.CreatedAt, &pw.Business.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if rating.Valid {
+			v := rating.Float64
+			pw.Business.Rating = &v
+		}
+		if revCount.Valid {
+			v := int(revCount.Int64)
+			pw.Business.ReviewCount = &v
+		}
+		out = append(out, pw)
+	}
+	return out, rows.Err()
+}
+

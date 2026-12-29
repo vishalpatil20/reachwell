@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reachwell Studio</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel2: #17202c;
+    --border: #243041;
+    --text: #e6edf5;
+    --muted: #8fa1b8;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #8b5cf6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: 0.2px; }
+  .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .header-stats { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  button:hover:not(:disabled) { background: #1f2b3b; border-color: #3a4c66; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.success { background: #065f46; border-color: var(--green); color: #ecfdf5; }
+  button.success:hover:not(:disabled) { background: #047857; }
+  button.danger { background: #7f1d1d; border-color: var(--red); color: #fef2f2; }
+  button.danger:hover:not(:disabled) { background: #991b1b; }
+  button.sm { padding: 4px 9px; font-size: 12px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 330px 1fr;
+    flex: 1;
+    min-height: 0;
+  }
+  aside {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sidebar-top {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  input[type="text"], input[type="number"], input[type="url"], textarea, select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  textarea { resize: vertical; line-height: 1.45; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+  .filters { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .queue {
+    overflow-y: auto;
+    flex: 1;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .p-card {
+    padding: 10px 11px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .p-card:hover { border-color: #3b4f6b; }
+  .p-card.selected { border-color: var(--accent); background: #132033; }
+  .p-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .p-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p-sub { font-size: 11px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p-meta { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    background: #1e293b;
+    color: #cbd5e1;
+  }
+  .b-valid, .b-approved, .b-sent, .b-pass, .b-rendered { background: #064e3b; color: #6ee7b7; }
+  .b-risky, .b-drafted, .b-pending, .b-enriched { background: #78350f; color: #fcd34d; }
+  .b-blocked, .b-invalid, .b-suppressed, .b-failed { background: #7f1d1d; color: #fca5a5; }
+  .b-replied { background: #3b0764; color: #d8b4fe; }
+  .b-verified { background: #1e3a8a; color: #93c5fd; }
+
+  main {
+    overflow-y: auto;
+    padding: 18px 22px 60px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .empty {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    max-width: 420px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .card-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .step-num {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+  .field label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .assistants-row { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; }
+  .assistants-row label { display: inline-flex; align-items: center; gap: 5px; color: var(--text); cursor: pointer; }
+  .shots-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  .shot-tile {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .shot-tile img {
+    width: 100%;
+    height: 92px;
+    object-fit: cover;
+    border-radius: 5px;
+    background: #000;
+  }
+  .shot-tile .sname { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shot-tile .smeta { font-size: 10px; color: var(--muted); }
+  .shot-tile .sbtns { display: flex; gap: 4px; }
+  .shot-tile .sbtns button { flex: 1; padding: 3px 5px; font-size: 11px; }
+  .clip-grid {
+    display: grid;
+    grid-template-columns: 240px 200px 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  .clip-grid video, .clip-grid img {
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #000;
+  }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .preview-box {
+    margin-top: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    line-height: 1.5;
+  }
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    background: #1e293b;
+    color: #fff;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--green);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    max-width: 440px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+    z-index: 100;
+    display: none;
+  }
+  .toast.err { border-left-color: var(--red); }
+  .modal-bg {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.65);
+    display: none; align-items: center; justify-content: center;
+    z-index: 90;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    width: 440px;
+    max-width: 92vw;
+  }
+  .modal h3 { margin: 0 0 12px; font-size: 16px; }
+  a { color: #60a5fa; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { max-height: 280px; }
+    .clip-grid { grid-template-columns: 1fr; }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span class="dot"></span>
+    <span id="appTitle">Reachwell Studio</span>
+    <span class="badge" id="capBadge">0 / 20 today</span>
+    <span class="badge" id="dryBadge">dry run</span>
+  </div>
+  <div class="header-actions">
+    <button class="primary" onclick="openFindModal()">+ Find Leads</button>
+    <button onclick="runBatch('/api/enrich', {limit: 25}, 'Enriching websites...')">Enrich</button>
+    <button onclick="runBatch('/api/verify', {limit: 25}, 'Verifying emails...')">Verify</button>
+    <button onclick="runBatch('/api/track', {dry_run: false}, 'Checking IMAP replies...')">Track Replies</button>
+    <button onclick="refreshAll()">Refresh</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside>
+    <div class="sidebar-top">
+      <input type="text" id="searchInput" placeholder="Search business, area, email..." oninput="renderQueue()">
+      <div class="filters" id="filterBar"></div>
+    </div>
+    <div class="queue" id="queueList"></div>
+  </aside>
+
+  <main id="workspace">
+    <div class="empty">
+      <h2>Select a prospect</h2>
+      <p>Pick a business from the left queue, or click <strong>+ Find Leads</strong> to scrape new local businesses.</p>
+    </div>
+  </main>
+</div>
+
+<!-- Find Leads Modal -->
+<div class="modal-bg" id="findModal">
+  <div class="modal">
+    <h3>Find Local Businesses</h3>
+    <div class="field">
+      <label>Category</label>
+      <input type="text" id="findCat" value="dental clinic" placeholder="e.g. dental clinic, HVAC contractor">
+    </div>
+    <div class="field">
+      <label>Area</label>
+      <input type="text" id="findArea" value="Indiranagar, Bengaluru" placeholder="e.g. Indiranagar, Bengaluru">
+    </div>
+    <div class="field">
+      <label>Limit (max 200)</label>
+      <input type="number" id="findLimit" value="20" min="1" max="200">
+    </div>
+    <div class="btn-row" style="justify-content:flex-end; margin-top:14px;">
+      <button onclick="closeModal('findModal')">Cancel</button>
+      <button class="primary" id="findSubmitBtn" onclick="submitFind()">Run Scraper</button>
+    </div>
+  </div>
+</div>
+
+<!-- Live Send Confirmation Modal -->
+<div class="modal-bg" id="liveModal">
+  <div class="modal">
+    <h3>Confirm Live Email Send</h3>
+    <p style="font-size:13px; color:var(--muted); margin-top:0;">
+      This will send a real email over SMTP to <strong id="liveTargetEmail"></strong> from profile <strong id="liveTargetProfile"></strong>.
+    </p>
+    <div class="field">
+      <label>Type <code>SEND FOR REAL</code> in capitals to confirm</label>
+      <input type="text" id="liveConfirmInput" placeholder="SEND FOR REAL">
+    </div>
+    <div class="btn-row" style="justify-content:flex-end; margin-top:14px;">
+      <button onclick="closeModal('liveModal')">Cancel</button>
+      <button class="danger" id="liveConfirmBtn" onclick="submitLiveSend()">Send Now</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const STATES = ['all', 'new', 'enriched', 'verified', 'drafted', 'approved', 'sent', 'replied', 'skipped', 'no_valid_contact'];
+const ASSISTANTS = ['chatgpt', 'perplexity', 'gemini', 'copilot', 'google-ai-overviews'];
+
+let statusData = null;
+let prospects = [];
+let screenshots = [];
+let activeFilter = 'all';
+let selectedId = null;
+
+function toast(msg, isErr = false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, 5500);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
+    ...opts
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function refreshAll() {
+  try {
+    const [st, pr, sh] = await Promise.all([
+      api('/api/status'),
+      api('/api/prospects'),
+      api('/api/screenshots')
+    ]);
+    statusData = st;
+    prospects = pr.items || [];
+    screenshots = sh.items || [];
+
+    document.getElementById('appTitle').textContent = (st.app_name || 'Reachwell') + ' Studio';
+    const actProf = (st.profiles || []).find(p => p.name === st.active_profile) || (st.profiles || [])[0];
+    if (actProf) {
+      document.getElementById('capBadge').textContent = `${actProf.name}: ${actProf.sent_today} / ${actProf.daily_cap} today`;
+    }
+    document.getElementById('dryBadge').textContent = st.dry_run ? 'dry run default' : 'live enabled';
+
+    renderFilters();
+    renderQueue();
+    if (selectedId) {
+      const still = prospects.find(x => x.prospect.ID === selectedId);
+      if (still) renderWorkspace(still);
+    } else if (prospects.length > 0) {
+      selectProspect(prospects[0].prospect.ID);
+    }
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderFilters() {
+  const bar = document.getElementById('filterBar');
+  const counts = {};
+  prospects.forEach(p => { counts[p.prospect.State] = (counts[p.prospect.State] || 0) + 1; });
+  bar.innerHTML = STATES.map(st => {
+    const n = st === 'all' ? prospects.length : (counts[st] || 0);
+    if (st !== 'all' && n === 0) return '';
+    return `<span class="chip ${activeFilter === st ? 'active' : ''}" onclick="setFilter('${st}')">${st} (${n})</span>`;
+  }).join('');
+}
+
+function setFilter(st) {
+  activeFilter = st;
+  renderFilters();
+  renderQueue();
+}
+
+function renderQueue() {
+  const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+  const list = document.getElementById('queueList');
+  const filtered = prospects.filter(item => {
+    if (activeFilter !== 'all' && item.prospect.State !== activeFilter) return false;
+    if (!q) return true;
+    const hay = [item.business.Name, item.business.Area, item.business.WebsiteHost, item.primary ? item.primary.Email : ''].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  if (filtered.length === 0) {
+    list.innerHTML = `<div style="padding:18px; color:var(--muted); font-size:13px;">No matching prospects.</div>`;
+    return;
+  }
+  list.innerHTML = filtered.map(item => {
+    const p = item.prospect;
+    const b = item.business;
+    const email = item.primary ? item.primary.Email : 'no email';
+    const ver = item.primary ? item.primary.Verification : '';
+    const hasClip = item.clip && item.clip.State === 'rendered';
+    const sel = p.ID === selectedId ? 'selected' : '';
+    return `
+      <div class="p-card ${sel}" onclick="selectProspect(${p.ID})">
+        <div class="p-card-top">
+          <div class="p-name">#${p.ID} ${esc(b.Name)}</div>
+          <span class="badge b-${esc(p.State)}">${esc(p.State)}</span>
+        </div>
+        <div class="p-sub">${esc(b.Area)} · ${esc(email)}</div>
+        <div class="p-meta">
+          ${ver ? `<span class="badge b-${esc(ver)}">${esc(ver)}</span>` : ''}
+          ${hasClip ? `<span class="badge b-rendered">MP4</span>` : ''}
+          ${item.draft ? `<span class="badge">${item.draft.Words}w rev ${item.draft.Revision}</span>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function selectProspect(id) {
+  selectedId = id;
+  renderQueue();
+  const item = prospects.find(x => x.prospect.ID === id);
+  if (item) renderWorkspace(item);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function copyText(txt, label) {
+  navigator.clipboard.writeText(txt).then(() => toast(`Copied ${label}`)).catch(() => toast('Clipboard unavailable', true));
+}
+
+function renderWorkspace(item) {
+  const p = item.prospect;
+  const b = item.business;
+  const prim = item.primary;
+  const ev = item.evidence;
+  const dr = item.draft;
+  const cl = item.clip;
+  const hasClip = cl && cl.State === 'rendered';
+  const defaultQuery = ev ? ev.Query : `best ${b.Category || 'service'} in ${(b.Area || '').split(',')[0].trim()}`;
+  const defaultPage = ev && ev.PageURL ? ev.PageURL : (b.Website ? b.Website + '/' : '');
+  const checkedAssistants = new Set((ev ? ev.Assistants : 'chatgpt,perplexity').split(',').map(x => x.trim().toLowerCase()));
+  const seenYes = ev ? !!ev.Seen : false;
+  const profiles = (statusData && statusData.profiles) || [];
+  const activeProf = (statusData && statusData.active_profile) || 'dedicated';
+
+  const ws = document.getElementById('workspace');
+  ws.innerHTML = `
+    <!-- Header -->
+    <div class="card">
+      <div class="card-head" style="margin-bottom:6px;">
+        <div>
+          <div style="font-size:19px; font-weight:700;">#${p.ID} ${esc(b.Name)}</div>
+          <div style="font-size:13px; color:var(--muted); margin-top:4px;">
+            ${esc(b.Category)} · ${esc(b.Area)}
+            ${b.Website ? ` · <a href="${esc(b.Website)}" target="_blank" rel="noopener">${esc(b.WebsiteHost)}</a>` : ''}
+            ${b.Phone ? ` · ${esc(b.Phone)}` : ''}
+            ${b.Rating ? ` · ★ ${b.Rating} (${b.ReviewCount || 0})` : ''}
+          </div>
+        </div>
+        <div class="btn-row">
+          <span class="badge b-${esc(p.State)}">${esc(p.State)}</span>
+          ${prim ? `<span class="badge b-${esc(prim.Verification)}">${esc(prim.Email)} (${esc(prim.Verification)})</span>` : `<span class="badge b-blocked">No contact email</span>`}
+          ${prim ? `<button class="sm" onclick="copyText('${esc(prim.Email)}', 'email address')">Copy Email</button>` : ''}
+          ${prim ? `<button class="sm danger" onclick="suppressEmail('${esc(prim.Email)}')">Suppress</button>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 1: Evidence & Screenshots -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-num">1</span> Evidence &amp; Screenshots</div>
+        <div class="btn-row">
+          <label style="font-size:12px; display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="checkbox" id="evSeen" ${seenYes ? 'checked' : ''} onchange="toggleSeenFields()">
+            Already appeared in AI answer (seen = yes)
+          </label>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label>Query asked to AI assistant</label>
+          <input type="text" id="evQuery" value="${esc(defaultQuery)}">
+        </div>
+        <div class="field">
+          <label>Assistants checked</label>
+          <div class="assistants-row">
+            ${ASSISTANTS.map(a => `<label><input type="checkbox" class="evAst" value="${a}" ${checkedAssistants.has(a) ? 'checked' : ''}> ${a}</label>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div id="evNoFields" style="${seenYes ? 'display:none;' : ''}">
+        <div class="grid2">
+          <div class="field">
+            <label>Rivals that appeared (comma separated)</label>
+            <input type="text" id="evRivals" value="${esc(ev ? ev.Rivals : '')}" placeholder="e.g. Smile Care, 32 Pearls">
+          </div>
+          <div class="field">
+            <label>Page URL on their own website (${esc(b.WebsiteHost)})</label>
+            <input type="url" id="evPage" value="${esc(defaultPage)}">
+          </div>
+        </div>
+
+        <div class="field">
+          <label><span>Why they were missed (one sentence, your own words)</span><span id="whyCount">0 / 300</span></label>
+          <input type="text" id="evWhy" value="${esc(ev ? ev.Why : '')}" oninput="updateWhyCount()" placeholder="e.g. their services page never names Indiranagar or implants">
+        </div>
+
+        <div class="grid2">
+          <div class="field">
+            <label>
+              <span>AI Answer Screenshot</span>
+              <input type="file" id="uploadAI" accept=".png,.jpg,.jpeg,.webp" style="width:auto; padding:2px; font-size:11px;" onchange="uploadShot(${p.ID}, 'ai', this)">
+            </label>
+            <input type="text" id="evAIShot" value="${esc(ev ? ev.AIShotPath : '')}" placeholder="Pick below or upload PNG/JPG">
+          </div>
+          <div class="field">
+            <label>
+              <span>Website Page Screenshot</span>
+              <input type="file" id="uploadPage" accept=".png,.jpg,.jpeg,.webp" style="width:auto; padding:2px; font-size:11px;" onchange="uploadShot(${p.ID}, 'page', this)">
+            </label>
+            <input type="text" id="evPageShot" value="${esc(ev ? ev.PageShotPath : '')}" placeholder="Pick below or upload PNG/JPG">
+          </div>
+        </div>
+
+        <div style="font-size:12px; color:var(--muted); margin-top:4px;">
+          Recent screenshots found on your computer (click <strong>Set AI</strong> or <strong>Set Page</strong>):
+        </div>
+        <div class="shots-grid" id="shotsGrid">
+          ${screenshots.length === 0 ? `<div style="font-size:12px; color:var(--muted);">No screenshots found in ~/Pictures/Screenshots yet. Take a screenshot or upload above.</div>` :
+            screenshots.map((s, idx) => `
+              <div class="shot-tile">
+                <img src="/media/shot?path=${encodeURIComponent(s.path)}" loading="lazy" alt="">
+                <div class="sname" title="${esc(s.name)}">${esc(s.name)}</div>
+                <div class="smeta">${esc(s.dims)} · ${esc(s.size)} · ${esc(s.mod_time)}</div>
+                <div class="sbtns">
+                  <button onclick="pickShot('evAIShot', ${idx})">Set AI</button>
+                  <button onclick="pickShot('evPageShot', ${idx})">Set Page</button>
+                </div>
+              </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:14px;">
+        <button onclick="saveEvidence(${p.ID}, false)">Save Evidence</button>
+        <button class="primary" id="saveRenderBtn" onclick="saveEvidence(${p.ID}, true)">Save Evidence &amp; Render 25s Clip</button>
+      </div>
+    </div>
+
+    <!-- Step 2: 25s Clip -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-num">2</span> 25-Second Clip &amp; Previews</div>
+        <div class="btn-row">
+          <button onclick="renderClipOnly(${p.ID})">Re-render Clip</button>
+          ${hasClip ? `<a href="/media/clip/${p.ID}/mp4" download><button>Download MP4</button></a>` : ''}
+          ${hasClip && cl.MP4URL ? `<button onclick="copyText('${esc(cl.MP4URL)}', 'MP4 URL')">Copy MP4 URL</button>` : ''}
+          ${hasClip && cl.GIFURL ? `<button onclick="copyText('${esc(cl.GIFURL)}', 'GIF URL')">Copy GIF URL</button>` : ''}
+        </div>
+      </div>
+      ${hasClip ? `
+        <div class="clip-grid">
+          <div>
+            <div style="font-size:11px; color:var(--muted); margin-bottom:4px;">MP4 (25s · 1080×1920)</div>
+            <video controls playsinline src="/media/clip/${p.ID}/mp4?t=${Date.now()}"></video>
+          </div>
+          <div>
+            <div style="font-size:11px; color:var(--muted); margin-bottom:4px;">GIF Preview (${Math.ceil((cl.GIFBytes||0)/1024)} KB)</div>
+            <img src="/media/clip/${p.ID}/gif?t=${Date.now()}" alt="GIF preview">
+          </div>
+          <div style="font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:8px;">
+            <div><strong>Local files:</strong><br>
+              <code>${esc(cl.MP4Path)}</code><br>
+              <code>${esc(cl.GIFPath)}</code><br>
+              <code>${esc(cl.PosterPath)}</code>
+            </div>
+            ${cl.MP4URL ? `<div><strong>Public URLs:</strong><br>
+              <a href="${esc(cl.MP4URL)}" target="_blank">${esc(cl.MP4URL)}</a><br>
+              <a href="${esc(cl.GIFURL)}" target="_blank">${esc(cl.GIFURL)}</a>
+            </div>` : `<div><em>Set <code>clip_public_base_url</code> in config.toml if you host clips publicly for email embeds.</em></div>`}
+          </div>
+        </div>
+      ` : `<div style="font-size:13px; color:var(--muted);">No rendered clip yet. Save evidence with two screenshots and click <strong>Save Evidence &amp; Render 25s Clip</strong>.</div>`}
+    </div>
+
+    <!-- Step 3: Draft Email -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="step-num">3</span> Draft Email
+          ${dr ? `<span class="badge b-${esc(dr.Grounding)}">grounded ${esc(dr.Grounding)}</span> <span class="badge">rev ${dr.Revision} · ${dr.Mode}</span>` : ''}
+        </div>
+        <div class="btn-row">
+          <button onclick="writeDraft(${p.ID}, 'template')">Write (Template)</button>
+          <button class="primary" onclick="writeDraft(${p.ID}, 'llm')">Write (Local LLM)</button>
+          ${dr ? `<button onclick="copyDraftSubject()">Copy Subject</button>` : ''}
+          ${dr ? `<button onclick="copyFullEmail()">Copy Full Email</button>` : ''}
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>Subject</span><span id="subjCount">0 / 60</span></label>
+        <input type="text" id="draftSubject" value="${esc(dr ? dr.Subject : '')}" oninput="updateDraftCounters()" placeholder="Generate a draft above...">
+      </div>
+      <div class="field">
+        <label><span>Body</span><span id="bodyWords">0 words</span></label>
+        <textarea id="draftBody" rows="11" oninput="updateDraftCounters()" placeholder="Generate a draft above...">${esc(dr ? dr.Body : '')}</textarea>
+      </div>
+
+      <div class="btn-row">
+        <button onclick="saveDraftEdit(${p.ID})" ${dr ? '' : 'disabled'}>Save Edit (Re-check Grounding)</button>
+        <button class="success" onclick="decideDraft(${p.ID}, 'approved')" ${dr ? '' : 'disabled'}>Approve for Sending</button>
+        <button onclick="decideDraft(${p.ID}, 'skipped')" ${dr ? '' : 'disabled'}>Skip</button>
+      </div>
+    </div>
+
+    <!-- Step 4: Send -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-num">4</span> Send Email (Guarded)</div>
+        <div class="btn-row">
+          <select id="sendProfile" style="width:auto;">
+            ${profiles.map(pr => `<option value="${esc(pr.name)}" ${pr.name === activeProf ? 'selected' : ''}>${esc(pr.name)} (${esc(pr.from_address)} · ${pr.sent_today}/${pr.daily_cap})</option>`).join('')}
+          </select>
+          <label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+            <input type="checkbox" id="allowPrimary"> Allow protected domain
+          </label>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button onclick="previewDryRun(${p.ID})">Preview Dry Run</button>
+        <button class="danger" onclick="openLiveModal(${p.ID}, '${esc(prim ? prim.Email : '')}')">Send Live Email...</button>
+      </div>
+      <div id="sendPreview"></div>
+    </div>
+  `;
+  updateWhyCount();
+  updateDraftCounters();
+}
+
+function toggleSeenFields() {
+  const seen = document.getElementById('evSeen').checked;
+  document.getElementById('evNoFields').style.display = seen ? 'none' : '';
+}
+
+function updateWhyCount() {
+  const el = document.getElementById('evWhy');
+  const cnt = document.getElementById('whyCount');
+  if (el && cnt) cnt.textContent = `${el.value.length} / 300`;
+}
+
+function updateDraftCounters() {
+  const s = document.getElementById('draftSubject');
+  const b = document.getElementById('draftBody');
+  if (s) document.getElementById('subjCount').textContent = `${Array.from(s.value).length} / 60`;
+  if (b) {
+    const words = b.value.trim() ? b.value.trim().split(/\s+/).length : 0;
+    document.getElementById('bodyWords').textContent = `${words} words`;
+  }
+}
+
+function pickShot(inputId, idx) {
+  if (!screenshots[idx]) return;
+  document.getElementById(inputId).value = screenshots[idx].path;
+  toast(`Selected ${screenshots[idx].name}`);
+}
+
+async function uploadShot(prospectId, kind, fileInput) {
+  if (!fileInput.files || !fileInput.files[0]) return;
+  const fd = new FormData();
+  fd.append('prospect_id', String(prospectId));
+  fd.append('kind', kind);
+  fd.append('file', fileInput.files[0]);
+  try {
+    toast(`Uploading ${kind} screenshot...`);
+    const res = await api('/api/upload-shot', { method: 'POST', body: fd });
+    document.getElementById(kind === 'ai' ? 'evAIShot' : 'evPageShot').value = res.path;
+    toast(`Uploaded ${kind} screenshot (${res.size})`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function saveEvidence(id, renderClip) {
+  const seen = document.getElementById('evSeen').checked;
+  const ast = Array.from(document.querySelectorAll('.evAst:checked')).map(x => x.value).join(',');
+  const payload = {
+    query: document.getElementById('evQuery').value,
+    assistants: ast,
+    seen,
+    rivals: document.getElementById('evRivals') ? document.getElementById('evRivals').value : '',
+    page_url: document.getElementById('evPage') ? document.getElementById('evPage').value : '',
+    why: document.getElementById('evWhy') ? document.getElementById('evWhy').value : '',
+    ai_shot_path: document.getElementById('evAIShot') ? document.getElementById('evAIShot').value : '',
+    page_shot_path: document.getElementById('evPageShot') ? document.getElementById('evPageShot').value : '',
+    render_clip: renderClip
+  };
+  const btn = document.getElementById('saveRenderBtn');
+  if (btn) btn.disabled = true;
+  try {
+    toast(renderClip ? 'Saving evidence and rendering 25s clip (takes ~15s)...' : 'Saving evidence...');
+    const res = await api(`/api/prospects/${id}/evidence`, { method: 'POST', body: JSON.stringify(payload) });
+    toast(res.summary || 'Evidence saved');
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function renderClipOnly(id) {
+  try {
+    toast('Rendering 25s MP4, GIF, and poster...');
+    const res = await api(`/api/prospects/${id}/clip`, { method: 'POST' });
+    toast(res.summary || 'Clip rendered');
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function writeDraft(id, mode) {
+  try {
+    toast(mode === 'llm' ? 'Asking local Ollama model to write draft...' : 'Assembling template draft...');
+    await api(`/api/prospects/${id}/write`, { method: 'POST', body: JSON.stringify({ mode }) });
+    toast(`Draft created (${mode}, grounded pass)`);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function saveDraftEdit(id) {
+  try {
+    const subject = document.getElementById('draftSubject').value;
+    const body = document.getElementById('draftBody').value;
+    await api(`/api/prospects/${id}/draft`, { method: 'POST', body: JSON.stringify({ subject, body }) });
+    toast('Edit saved (grounding passed)');
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function decideDraft(id, state) {
+  try {
+    await api(`/api/prospects/${id}/decide`, { method: 'POST', body: JSON.stringify({ state }) });
+    toast(`Prospect #${id} marked ${state}`);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function copyDraftSubject() {
+  copyText(document.getElementById('draftSubject').value, 'subject');
+}
+
+function copyFullEmail() {
+  const s = document.getElementById('draftSubject').value;
+  const b = document.getElementById('draftBody').value;
+  copyText(`Subject: ${s}\n\n${b}`, 'full email');
+}
+
+async function previewDryRun(id) {
+  try {
+    const profile = document.getElementById('sendProfile').value;
+    const allow_primary_domain = document.getElementById('allowPrimary').checked;
+    const res = await api(`/api/prospects/${id}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ profile, live: false, allow_primary_domain })
+    });
+    document.getElementById('sendPreview').innerHTML = `
+      <div class="preview-box">DRY RUN — NOTHING SENT
+Profile:    ${esc(res.profile)}
+From:       ${esc(res.from)}
+Reply-To:   ${esc(res.reply_to)}
+To:         ${esc(res.to)}
+Subject:    ${esc(res.subject)}
+Message-ID: ${esc(res.message_id)}
+Size:       ${res.size_kb} KB${res.clip ? `\nClip:       ${esc(res.clip)}` : ''}
+
+--- Plain Body ---
+${esc(res.plain_body)}</div>`;
+    toast('Dry-run preview ready');
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+let pendingLiveId = null;
+function openLiveModal(id, email) {
+  pendingLiveId = id;
+  document.getElementById('liveTargetEmail').textContent = email || 'prospect';
+  document.getElementById('liveTargetProfile').textContent = document.getElementById('sendProfile').value;
+  document.getElementById('liveConfirmInput').value = '';
+  document.getElementById('liveModal').classList.add('open');
+  document.getElementById('liveConfirmInput').focus();
+}
+
+async function submitLiveSend() {
+  if (!pendingLiveId) return;
+  const confirmation = document.getElementById('liveConfirmInput').value;
+  const profile = document.getElementById('sendProfile').value;
+  const allow_primary_domain = document.getElementById('allowPrimary').checked;
+  const btn = document.getElementById('liveConfirmBtn');
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/prospects/${pendingLiveId}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ profile, live: true, allow_primary_domain, confirmation })
+    });
+    closeModal('liveModal');
+    toast(`Sent to ${res.to} (${res.message_id})`);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function suppressEmail(email) {
+  if (!confirm(`Permanently add ${email} to the suppression list? This cannot be undone.`)) return;
+  try {
+    await api('/api/suppress', { method: 'POST', body: JSON.stringify({ email, reason: 'manual' }) });
+    toast(`Suppressed ${email}`);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function runBatch(endpoint, body, loadingMsg) {
+  try {
+    toast(loadingMsg);
+    const res = await api(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    toast(res.warning ? `${res.summary} — ${res.warning}` : res.summary, !!res.warning);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function openFindModal() {
+  document.getElementById('findModal').classList.add('open');
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+
+async function submitFind() {
+  const category = document.getElementById('findCat').value.trim();
+  const area = document.getElementById('findArea').value.trim();
+  const limit = parseInt(document.getElementById('findLimit').value, 10) || 20;
+  const btn = document.getElementById('findSubmitBtn');
+  btn.disabled = true;
+  try {
+    toast('Scraping Google Maps (may take 1-2 minutes)...');
+    const res = await api('/api/find', { method: 'POST', body: JSON.stringify({ category, area, limit }) });
+    closeModal('findModal');
+    toast(res.summary);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+refreshAll();
+</script>
+</body>
+</html>
