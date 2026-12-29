@@ -56,10 +56,26 @@ func newDoctorCmd(flags *rootFlags) *cobra.Command {
 			}
 
 			// Protected domains check
+			fromDomain := domainOf(cfg.FromAddress)
 			if len(cfg.ProtectedDomains) == 0 {
 				add("protected_domains", "warn", "empty; add your primary domain to protect it")
 			} else {
-				add("protected_domains", "ok", strings.Join(cfg.ProtectedDomains, ", "))
+				fromProtected := false
+				for _, pd := range cfg.ProtectedDomains {
+					if strings.EqualFold(strings.TrimSpace(pd), fromDomain) && fromDomain != "" {
+						fromProtected = true
+						break
+					}
+				}
+				if fromProtected {
+					add("protected_domains", "warn", fmt.Sprintf("%s includes from_address domain %s (live sends require --allow-primary-domain or a separate outreach domain)",
+						strings.Join(cfg.ProtectedDomains, ", "), fromDomain))
+				} else if fromDomain != "" {
+					add("protected_domains", "ok", fmt.Sprintf("%s (sending from %s)",
+						strings.Join(cfg.ProtectedDomains, ", "), fromDomain))
+				} else {
+					add("protected_domains", "ok", strings.Join(cfg.ProtectedDomains, ", "))
+				}
 			}
 
 			// Database check
@@ -94,7 +110,6 @@ func newDoctorCmd(flags *rootFlags) *cobra.Command {
 			}
 
 			// DNS checks on from_address domain
-			fromDomain := domainOf(cfg.FromAddress)
 			if fromDomain == "" {
 				add("dns_mx", "warn", "from_address not set")
 				add("dns_spf", "warn", "from_address not set")

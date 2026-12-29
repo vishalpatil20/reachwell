@@ -73,7 +73,7 @@ func newSendCmd(flags *rootFlags) *cobra.Command {
 
 			var pm *send.PreparedMessage
 			if draftRec != nil && contact != nil {
-				pm, err = send.PrepareMessage(cfg, pw.Business.Name, contact.Email, draftRec.Subject, draftRec.Body)
+				pm, err = send.PrepareMessage(cfg, pw.Business.Name, contact.Email, pw.Business.WebsiteHost, draftRec.Subject, draftRec.Body)
 				if err != nil {
 					return err
 				}

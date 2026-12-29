@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vishalpatil20/reachwell/internal/config"
+	"github.com/vishalpatil20/reachwell/internal/enrich"
 	"github.com/vishalpatil20/reachwell/internal/store"
 )
 
@@ -43,8 +44,24 @@ type GuardOutcome struct {
 	Err     error
 }
 
-// CheckGuards evaluates every guard in section 14 in exact order and records a
-// send_attempts row for every refusal or dry run.
+// CapDomain returns the domain key used for per-domain daily caps and sends.recipient_domain.
+// When the recipient address is on a free-mail provider (e.g. gmail.com), it counts against
+// the business's own website_host instead so unrelated local businesses sharing gmail.com
+// do not block each other. Returns "" if the recipient is free-mail and websiteHost is empty.
+func CapDomain(recipientEmail, websiteHost string) string {
+	rcptDomain := emailDomain(recipientEmail)
+	if rcptDomain == "" {
+		return ""
+	}
+	if enrich.IsFreeMail(rcptDomain) {
+		host := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(websiteHost), "www."))
+		return host
+	}
+	return rcptDomain
+}
+
+// CheckGuards evaluates every guard in order (cheap checks before typed confirmation)
+// and records a send_attempts row for every refusal or dry run.
 func CheckGuards(in GuardInput) GuardOutcome {
 	loc := in.Config.Location()
 	now := in.Now.In(loc)
@@ -120,22 +137,7 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 5. typed confirmation
-	if in.ConfirmPrompt != nil {
-		in.ConfirmPrompt()
-	}
-	confirmed := false
-	if in.ConfirmIn != nil {
-		sc := bufio.NewScanner(in.ConfirmIn)
-		if sc.Scan() && sc.Text() == "SEND FOR REAL" {
-			confirmed = true
-		}
-	}
-	if !confirmed {
-		return refuse("refused_confirmation", "confirmation not given, nothing sent")
-	}
-
-	// 6. send window
+	// 5. send window
 	if in.Config.WeekdaysOnly {
 		wd := now.Weekday()
 		if wd == time.Saturday || wd == time.Sunday {
@@ -154,7 +156,7 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 7. protected domain
+	// 6. protected domain
 	fromDomain := emailDomain(in.Config.FromAddress)
 	if !in.AllowPrimaryDomain && fromDomain != "" {
 		for _, pd := range in.Config.ProtectedDomains {
@@ -168,7 +170,7 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 8. daily cap (clamped to 50)
+	// 7. daily cap (clamped to 50)
 	today := now.Format("2006-01-02")
 	capLimit := in.Config.DailyCap
 	if capLimit > 50 {
@@ -184,23 +186,23 @@ func CheckGuards(in GuardInput) GuardOutcome {
 		}
 	}
 
-	// 9. per domain cap (max 2)
-	rcptDomain := emailDomain(in.Contact.Email)
+	// 8. per domain cap (max 2), keyed by business website_host for free-mail recipients
+	capDom := CapDomain(in.Contact.Email, in.Business.WebsiteHost)
 	domCap := in.Config.PerDomainCap
 	if domCap > 2 {
 		domCap = 2
 	}
-	if in.Store != nil && rcptDomain != "" {
-		domSent, err := in.Store.CountSendsToDomainOnDate(rcptDomain, today)
+	if in.Store != nil && capDom != "" {
+		domSent, err := in.Store.CountSendsToDomainOnDate(capDom, today)
 		if err != nil {
 			return GuardOutcome{Outcome: "error", Err: err}
 		}
 		if domSent >= domCap {
-			return refuse("blocked_domain_cap", fmt.Sprintf("per-domain cap reached for %s (%d of %d)", rcptDomain, domSent, domCap))
+			return refuse("blocked_domain_cap", fmt.Sprintf("per-domain cap reached for %s (%d of %d)", capDom, domSent, domCap))
 		}
 	}
 
-	// 10. minimum gap
+	// 9. minimum gap
 	if in.Store != nil && in.Config.MinGapSeconds > 0 {
 		lastSent, err := in.Store.LastSendTime()
 		if err != nil {
@@ -213,6 +215,21 @@ func CheckGuards(in GuardInput) GuardOutcome {
 				return refuse("blocked_gap", fmt.Sprintf("last live send was %ds ago, minimum gap is %ds", int(elapsed.Seconds()), in.Config.MinGapSeconds))
 			}
 		}
+	}
+
+	// 10. typed confirmation (last, only after all cheap checks pass)
+	if in.ConfirmPrompt != nil {
+		in.ConfirmPrompt()
+	}
+	confirmed := false
+	if in.ConfirmIn != nil {
+		sc := bufio.NewScanner(in.ConfirmIn)
+		if sc.Scan() && sc.Text() == "SEND FOR REAL" {
+			confirmed = true
+		}
+	}
+	if !confirmed {
+		return refuse("refused_confirmation", "confirmation not given, nothing sent")
 	}
 
 	return GuardOutcome{Proceed: true}

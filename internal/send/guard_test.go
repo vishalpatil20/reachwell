@@ -226,6 +226,60 @@ func TestGuardsInOrder(t *testing.T) {
 	}
 }
 
+func TestFreeMailPerDomainCap(t *testing.T) {
+	// Business A already received a send today (recorded under its website_host).
+	// Business B also uses gmail.com, with a different website_host: must be allowed.
+	in, fs := baseGuardInput(t)
+	in.Business.WebsiteHost = "clinic-b.example.com"
+	in.Contact.Email = "clinicb.owner@gmail.com"
+	fs.domainSent["clinic-a.example.com"] = 1
+	fs.domainSent["gmail.com"] = 1 // even if gmail.com had a legacy count, clinic-b is keyed by its website_host
+
+	out := CheckGuards(in)
+	if !out.Proceed {
+		t.Fatalf("expected different business on gmail.com to proceed, got outcome=%q err=%v", out.Outcome, out.Err)
+	}
+
+	// Second send to Business A (same website_host) on gmail.com: must be refused.
+	in2, fs2 := baseGuardInput(t)
+	in2.Business.WebsiteHost = "clinic-a.example.com"
+	in2.Contact.Email = "staff.a@gmail.com"
+	fs2.domainSent["clinic-a.example.com"] = 1
+
+	out2 := CheckGuards(in2)
+	if out2.Proceed || out2.Outcome != "blocked_domain_cap" {
+		t.Fatalf("expected same business on gmail.com to hit blocked_domain_cap, got proceed=%v outcome=%q err=%v", out2.Proceed, out2.Outcome, out2.Err)
+	}
+
+	// Free-mail recipient with empty website_host skips the per-domain cap.
+	in3, fs3 := baseGuardInput(t)
+	in3.Business.WebsiteHost = ""
+	in3.Contact.Email = "clinic.c@gmail.com"
+	fs3.domainSent["gmail.com"] = 5
+
+	out3 := CheckGuards(in3)
+	if !out3.Proceed {
+		t.Fatalf("expected free-mail with empty website_host to skip per-domain cap, got outcome=%q err=%v", out3.Outcome, out3.Err)
+	}
+}
+
+func TestCheapChecksRunBeforeConfirmation(t *testing.T) {
+	in, fs := baseGuardInput(t)
+	fs.sentToday = 20 // daily cap reached
+	prompted := false
+	in.ConfirmPrompt = func() {
+		prompted = true
+	}
+
+	out := CheckGuards(in)
+	if out.Proceed || out.Outcome != "blocked_cap" {
+		t.Fatalf("expected blocked_cap, got proceed=%v outcome=%q err=%v", out.Proceed, out.Outcome, out.Err)
+	}
+	if prompted {
+		t.Fatal("ConfirmPrompt must not be called when a cheap guard (daily cap) already failed")
+	}
+}
+
 func TestAppendUnsubscribeLineOnce(t *testing.T) {
 	body := "Hi,\n\nFake body."
 	once := AppendUnsubscribeLine(body, "unsubscribe@example.com")

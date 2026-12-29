@@ -59,18 +59,22 @@ func GenerateMessageID(fromAddress string) (rawID, bracketed string, err error) 
 }
 
 // PrepareMessage builds the PreparedMessage for one recipient.
-func PrepareMessage(cfg *config.Config, toName, toAddr, subject, draftBody string) (*PreparedMessage, error) {
+func PrepareMessage(cfg *config.Config, toName, toAddr, websiteHost, subject, draftBody string) (*PreparedMessage, error) {
 	rawID, bracketed, err := GenerateMessageID(cfg.FromAddress)
 	if err != nil {
 		return nil, err
 	}
 	finalBody := AppendUnsubscribeLine(draftBody, cfg.UnsubscribeAddress)
+	rcptDom := CapDomain(toAddr, websiteHost)
+	if rcptDom == "" {
+		rcptDom = emailDomain(toAddr)
+	}
 	return &PreparedMessage{
 		FromName:           cfg.FromName,
 		FromAddress:        cfg.FromAddress,
 		ToName:             toName,
 		ToAddress:          toAddr,
-		RecipientDomain:    emailDomain(toAddr),
+		RecipientDomain:    rcptDom,
 		Subject:            subject,
 		Body:               finalBody,
 		UnsubscribeAddress: cfg.UnsubscribeAddress,
